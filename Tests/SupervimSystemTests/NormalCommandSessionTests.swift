@@ -601,8 +601,7 @@ final class NormalCommandSessionTests: XCTestCase {
         fixture.pipeline.cache.replace(
             CachedFocus(editability: .notEditable, bundleIdentifier: "com.tencent.xinWeChat", role: "AXWebArea")
         )
-        _ = fixture.pipeline.wiring.publishCachedFocus()
-        XCTAssertEqual(fixture.interpreter.mode, .normal)
+        XCTAssertEqual(fixture.pipeline.wiring.publishCachedFocus().mode, .normal)
     }
 
     func testUnknownFocusAndExcludedAppsPassTheKey() {
