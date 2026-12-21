@@ -340,6 +340,28 @@ final class MenuBarControllerTests: XCTestCase {
         XCTAssertEqual(decision.mode, .paused)
     }
 
+    func testCheckForUpdatesDisablesDuplicateClicksAndResets() throws {
+        let fixture = try makeMenu()
+        let started = try fixture.session.perform(.checkForUpdates)
+        guard case .checkForUpdates(let checking) = started else {
+            XCTFail("expected .checkForUpdates effect")
+            return
+        }
+        XCTAssertEqual(menuItem(checking, .checkForUpdates)?.title, "Checking for Updates…")
+        XCTAssertEqual(menuItem(checking, .checkForUpdates)?.enabled, false)
+
+        let duplicate = shown(try fixture.session.perform(.checkForUpdates))
+        XCTAssertEqual(menuItem(duplicate, .checkForUpdates)?.title, "Checking for Updates…")
+        XCTAssertEqual(menuItem(duplicate, .checkForUpdates)?.enabled, false)
+
+        let installing = fixture.session.noteUpdateProgress("Updating to 0.1.7…")
+        XCTAssertEqual(menuItem(installing, .checkForUpdates)?.title, "Updating to 0.1.7…")
+        XCTAssertEqual(menuItem(installing, .checkForUpdates)?.enabled, false)
+
+        let finished = fixture.session.finishUpdateCheck()
+        assertRunningMenu(finished, status: "Normal")
+    }
+
     func testMenuBarAppPresentsTheSnapshotAndDoesNotInstallTheTap() throws {
         let directory = repoRoot().appendingPathComponent("Sources/Supervim")
         let files = try FileManager.default.subpathsOfDirectory(atPath: directory.path)
@@ -460,7 +482,7 @@ private func assertRunningMenu(
     XCTAssertEqual(snapshot.statusTitle, status, file: file, line: line)
     XCTAssertEqual(
         snapshot.commands.map(\.kind),
-        [.pause, .resume, .settings, .separator, .quit],
+        [.pause, .resume, .settings, .checkForUpdates, .separator, .quit],
         file: file,
         line: line
     )
@@ -470,6 +492,8 @@ private func assertRunningMenu(
     XCTAssertEqual(menuItem(snapshot, .resume)?.enabled, status == "Paused", file: file, line: line)
     XCTAssertEqual(menuItem(snapshot, .settings)?.title, "Settings", file: file, line: line)
     XCTAssertEqual(menuItem(snapshot, .settings)?.enabled, true, file: file, line: line)
+    XCTAssertEqual(menuItem(snapshot, .checkForUpdates)?.title, "Check for Updates…", file: file, line: line)
+    XCTAssertEqual(menuItem(snapshot, .checkForUpdates)?.enabled, true, file: file, line: line)
     XCTAssertEqual(menuItem(snapshot, .separator)?.title, "", file: file, line: line)
     XCTAssertEqual(menuItem(snapshot, .separator)?.enabled, false, file: file, line: line)
     XCTAssertEqual(menuItem(snapshot, .quit)?.title, "Quit Supervim", file: file, line: line)

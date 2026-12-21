@@ -25,7 +25,7 @@ Requires macOS 13 or later.
 | Input Monitoring | Yes | Receiving global key presses |
 | Screen Recording | Optional | Only for apps such as WeChat that expose no accessibility elements. It is requested the first time you press `f` in such an app. The capture is used for on-device text recognition; it is not saved or uploaded |
 
-**Updating**: download the new DMG and replace the copy in Applications. Since v0.1.3 every release is signed with the same fixed self-signed certificate, so the permissions you granted survive an upgrade. See [stable signing](docs/stable-signing.md).
+**Updating**: choose `Check for Updates…` from the menu bar to download the latest GitHub Release DMG, verify its SHA-256 digest and code signature, replace `Supervim.app` in place, and relaunch automatically (no background network calls are made otherwise); or download the new DMG manually. Since v0.1.3 every release is signed with the same fixed self-signed certificate, so the permissions you granted survive an upgrade. See [stable signing](docs/stable-signing.md).
 
 ## Quick start
 
@@ -78,6 +78,7 @@ Except for `Esc` and the last row, these keys work only in Normal mode.
 | --- | --- |
 | Pause / Resume | Same as `Ctrl+Option+V`. The paused state is saved and restored on the next launch |
 | Settings | Launch at Login (needs Supervim in Applications) and Excluded Apps |
+| Check for Updates… | Check GitHub Releases on demand, verify signature, replace in place, and relaunch |
 | Permissions | Shown only while a permission is missing; reopens the permission window |
 | Quit Supervim | Quit |
 

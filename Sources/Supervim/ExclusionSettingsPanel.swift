@@ -101,6 +101,7 @@ final class MenuBarApplication: NSObject, NSApplicationDelegate, ExclusionSettin
     private let runtime: SupervimRuntime
     private let launchGate: PermissionLaunchGate
     private let loginItems: LoginItemRegistration
+    private let updater: any AppUpdating
     private var activations: WorkspaceActivationFeed?
     private var lastDrawnMenu: DrawnMenu?
 
@@ -124,6 +125,7 @@ final class MenuBarApplication: NSObject, NSApplicationDelegate, ExclusionSettin
             )
         )
         self.loginItems = LoginItemRegistration(controller: MainAppLoginItemController())
+        self.updater = SystemAppUpdater()
         super.init()
         observer.onEvent = { [weak self] in
             Task { @MainActor in
@@ -320,12 +322,66 @@ final class MenuBarApplication: NSObject, NSApplicationDelegate, ExclusionSettin
         switch try? session.perform(kind) {
         case .terminate:
             NSApplication.shared.terminate(sender)
+        case .checkForUpdates:
+            installMenu()
+            Task { @MainActor [weak self] in
+                await self?.runUpdateCheck()
+            }
         case .show, nil:
             installMenu()
             if kind == .settings {
                 showSettings()
             }
         }
+    }
+
+    private func runUpdateCheck() async {
+        do {
+            let outcome = try await updater.checkForUpdates()
+            switch outcome {
+            case .upToDate(let current):
+                _ = session.finishUpdateCheck()
+                installMenu()
+                _ = presentAlert(.upToDate(current: current))
+            case .updateAvailable(let current, let release):
+                let confirmed = presentAlert(.updateAvailable(current: current, release: release))
+                guard confirmed else {
+                    _ = session.finishUpdateCheck()
+                    installMenu()
+                    return
+                }
+                _ = session.noteUpdateProgress("Updating to \(release.version.rawValue)…")
+                installMenu()
+                try await updater.installAndScheduleRelaunch(release)
+                NSApplication.shared.terminate(nil)
+            }
+        } catch let error as AppUpdateError {
+            _ = session.finishUpdateCheck()
+            installMenu()
+            _ = presentAlert(.failed(error))
+        } catch {
+            _ = session.finishUpdateCheck()
+            installMenu()
+            _ = presentAlert(.failed(.networkFailure(error.localizedDescription)))
+        }
+    }
+
+    private func presentAlert(_ model: AppUpdateAlert) -> Bool {
+        activations?.noteFrontmostNow()
+        if #available(macOS 14.0, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = model.title
+        alert.informativeText = model.message
+        alert.addButton(withTitle: model.primaryButtonTitle)
+        if let cancel = model.cancelButtonTitle {
+            alert.addButton(withTitle: cancel)
+        }
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     private func showSettings() {
@@ -359,6 +415,8 @@ final class MenuBarApplication: NSObject, NSApplicationDelegate, ExclusionSettin
             return 3
         case .quit:
             return 4
+        case .checkForUpdates:
+            return 5
         case .separator:
             return 0
         }
@@ -374,6 +432,8 @@ final class MenuBarApplication: NSObject, NSApplicationDelegate, ExclusionSettin
             return .settings
         case 4:
             return .quit
+        case 5:
+            return .checkForUpdates
         default:
             return nil
         }

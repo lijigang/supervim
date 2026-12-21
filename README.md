@@ -25,7 +25,7 @@ Supervim 是一个原生 macOS 菜单栏应用，把 Vimium 的键盘操作带�
 
 装好后菜单栏出现 Supervim 图标，Dock 里没有图标。
 
-**升级**：下载新的 DMG，覆盖「应用程序」里的旧版本。v0.1.3 起每个版本都用同一张固定的自签名证书签名，所以升级后已授予的权限保留，不用重新授权。原理见 [稳定签名](docs/stable-signing.md)。
+**升级**：点击菜单栏图标中的 `Check for Updates…`，Supervim 会从 GitHub Releases 下载最新 DMG、校验 SHA-256 与代码签名后原位替换并自动重启（平时运行零联网）；也可以手动下载新 DMG 覆盖「应用程序」里的旧版本。v0.1.3 起每个版本都用同一张固定的自签名证书签名，所以升级后已授予的权限保留，不用重新授权。原理见 [稳定签名](docs/stable-signing.md)。
 
 ## 快速上手
 
@@ -87,6 +87,7 @@ Supervim 启动后处于 Normal 模式。菜单栏图标显示当前模式：
 | --- | --- |
 | Pause / Resume | 暂停 / 恢复，等同 `Ctrl+Option+V`。暂停状态会保存，下次启动仍是暂停 |
 | Settings | 打开设置窗口 |
+| Check for Updates… | 手动检查 GitHub Releases 最新版本，确认后自动下载、校验签名、替换并重启 |
 | Permissions | 只在缺权限时出现，重新打开权限窗口 |
 | Quit Supervim | 退出 |
 

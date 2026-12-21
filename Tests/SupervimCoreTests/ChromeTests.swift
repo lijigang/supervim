@@ -101,25 +101,29 @@ final class ChromeTests: XCTestCase {
                 MenuCommand(kind: .pause, title: "Pause", enabled: true),
                 MenuCommand(kind: .resume, title: "Resume", enabled: false),
                 MenuCommand(kind: .settings, title: "Settings", enabled: true),
+                MenuCommand(kind: .checkForUpdates, title: "Check for Updates…", enabled: true),
                 MenuCommand(kind: .separator, title: "", enabled: false),
                 MenuCommand(kind: .quit, title: "Quit Supervim", enabled: true),
             ]
         )
         let plain = MenuChrome.items(snapshot: snapshot, permissionsTitle: nil)
-        XCTAssertEqual(plain.map(\.title), ["Pause", "Resume", "Settings", "", "Quit Supervim"])
-        XCTAssertEqual(plain.map(\.symbolName), ["pause.fill", "play.fill", "gearshape", nil, "power"])
-        XCTAssertEqual(plain.map(\.enabled), [true, false, true, false, true])
-        XCTAssertEqual(plain.map(\.keyEquivalent), ["", "", "", "", "q"])
+        XCTAssertEqual(plain.map(\.title), ["Pause", "Resume", "Settings", "Check for Updates…", "", "Quit Supervim"])
+        XCTAssertEqual(
+            plain.map(\.symbolName),
+            ["pause.fill", "play.fill", "gearshape", "arrow.triangle.2.circlepath", nil, "power"]
+        )
+        XCTAssertEqual(plain.map(\.enabled), [true, false, true, true, false, true])
+        XCTAssertEqual(plain.map(\.keyEquivalent), ["", "", "", "", "", "q"])
         XCTAssertEqual(plain.filter(\.isSeparator).count, 1)
 
         let withPermissions = MenuChrome.items(snapshot: snapshot, permissionsTitle: "Permissions")
         XCTAssertEqual(
             withPermissions.map(\.title),
-            ["Pause", "Resume", "Settings", "Permissions", "", "Quit Supervim"]
+            ["Pause", "Resume", "Settings", "Check for Updates…", "Permissions", "", "Quit Supervim"]
         )
-        XCTAssertEqual(withPermissions[3].symbolName, MenuChrome.permissionsSymbolName)
-        XCTAssertTrue(withPermissions[3].isPermissions)
-        XCTAssertNil(withPermissions[3].kind)
+        XCTAssertEqual(withPermissions[4].symbolName, MenuChrome.permissionsSymbolName)
+        XCTAssertTrue(withPermissions[4].isPermissions)
+        XCTAssertNil(withPermissions[4].kind)
         XCTAssertTrue(MenuChrome.items(snapshot: snapshot, permissionsTitle: "").filter(\.isPermissions).isEmpty)
     }
 
