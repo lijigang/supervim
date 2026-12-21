@@ -548,12 +548,61 @@ final class NormalCommandSessionTests: XCTestCase {
 
         let insert = makeSession(bundle: "com.apple.Safari")
         let entered = insert.session.handleKeyDown(KeyEvent("i"))
+        XCTAssertEqual(entered.delivery, .swallow)
+        XCTAssertEqual(entered.swallowReason, .manualInsert)
         XCTAssertEqual(entered.mode, .insert)
         XCTAssertTrue(insert.poster.effects.isEmpty)
         let passed = insert.session.handleKeyDown(KeyEvent("j"))
         XCTAssertEqual(passed.delivery, .passThrough)
         XCTAssertTrue(insert.poster.effects.isEmpty)
         XCTAssertEqual(insert.pointer.reads, 0)
+    }
+
+    func testManualInsertSwallowsIInEscapedComposerAndLeavesCleanly() {
+        let fixture = composerSession(areas: [], ready: true, pointer: ActuatorPoint(x: 400, y: 560))
+        let escaped = fixture.session.handleKeyDown(KeyEvent(identity: .escape))
+        XCTAssertEqual(escaped.mode, .normal)
+        XCTAssertEqual(escaped.delivery, .swallow)
+
+        // Stray unbound letters in Held-Normal must not leak into the composer,
+        // while shortcuts, unnamed keys, and Ctrl+] pass-next still pass through.
+        let strayUpperI = fixture.session.handleSystemRecord(
+            sampleKey(keyCode: 0x22, flags: SystemModifierMask.shift, unicode: "I")
+        )
+        XCTAssertEqual(strayUpperI.mode, .normal)
+        XCTAssertEqual(strayUpperI.delivery, .swallow)
+
+        let copyChord = fixture.session.handleKeyDown(KeyEvent("c", modifiers: .command))
+        XCTAssertEqual(copyChord.mode, .normal)
+        XCTAssertEqual(copyChord.delivery, .passThrough)
+
+        let arrow = fixture.session.handleKeyDown(KeyEvent(identity: .unnamed))
+        XCTAssertEqual(arrow.mode, .normal)
+        XCTAssertEqual(arrow.delivery, .passThrough)
+
+        let armed = fixture.session.handleKeyDown(KeyEvent("]", modifiers: .control))
+        XCTAssertEqual(armed.delivery, .swallow)
+        let literal = fixture.session.handleKeyDown(KeyEvent("a"))
+        XCTAssertEqual(literal.mode, .normal)
+        XCTAssertEqual(literal.delivery, .passThrough)
+
+        // Lowercase `i` switches to Insert and MUST swallow `i` instead of typing it.
+        let entered = fixture.session.handleSystemRecord(sampleKey(keyCode: 0x22, unicode: "i"))
+        XCTAssertEqual(entered.mode, .insert)
+        XCTAssertEqual(entered.delivery, .swallow)
+        XCTAssertEqual(entered.swallowReason, .manualInsert)
+
+        let typed = fixture.session.handleSystemRecord(sampleKey(keyCode: 0x00, unicode: "a"))
+        XCTAssertEqual(typed.mode, .insert)
+        XCTAssertEqual(typed.delivery, .passThrough)
+
+        // Because `i` cleared the Esc hold on an editable field, leaving the field
+        // automatically returns to Normal instead of staying stuck in manual Insert.
+        fixture.pipeline.cache.replace(
+            CachedFocus(editability: .notEditable, bundleIdentifier: "com.tencent.xinWeChat", role: "AXWebArea")
+        )
+        _ = fixture.pipeline.wiring.publishCachedFocus()
+        XCTAssertEqual(fixture.interpreter.mode, .normal)
     }
 
     func testUnknownFocusAndExcludedAppsPassTheKey() {

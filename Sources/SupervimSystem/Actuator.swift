@@ -747,7 +747,7 @@ public final class ActionActuator: @unchecked Sendable {
             return .notActuatorWork
         case .scroll(let direction, let amount):
             guard let aim = ScrollTargeting.aim(context: context, direction: direction),
-                  let effects = ScrollTargeting.effects(context: context, direction: direction, amount: amount)
+                  let effects = ScrollTargeting.effects(aim: aim, direction: direction, amount: amount)
             else {
                 ModeTrace.noteLine(ScrollFallback.missLine(direction: direction))
                 return .pass

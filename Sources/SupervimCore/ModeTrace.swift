@@ -229,7 +229,7 @@ public enum ModeTrace {
     }
 
     private static func timestamp() -> String {
-        ISO8601DateFormatter().string(from: Date())
+        state.isoTimestamp()
     }
 
     private static func append(_ line: String) {
@@ -408,7 +408,15 @@ private final class TraceState: @unchecked Sendable {
         probe: { ModeTrace.probe() }
     )
     private let lock = NSLock()
+    private let isoFormatter = ISO8601DateFormatter()
     private var active: TraceCollector?
+
+    func isoTimestamp() -> String {
+        let now = Date()
+        lock.lock()
+        defer { lock.unlock() }
+        return isoFormatter.string(from: now)
+    }
 
     func collector() -> TraceCollector? {
         lock.lock()

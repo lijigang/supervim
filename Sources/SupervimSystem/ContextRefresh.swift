@@ -5,7 +5,15 @@ import SupervimCore
 public protocol ContextScanning: AnyObject, Sendable {
     func noteFocusChanged() -> EventDecision
     func scanWindow(budgetMilliseconds: Double?) -> WindowScan
+    func scanWindow(budgetMilliseconds: Double?, allowExpansion: Bool) -> WindowScan
     func onWindowScan(_ handler: @escaping @Sendable (WindowScan) -> Void)
+}
+
+extension ContextScanning {
+    public func scanWindow(budgetMilliseconds: Double?, allowExpansion: Bool) -> WindowScan {
+        _ = allowExpansion
+        return scanWindow(budgetMilliseconds: budgetMilliseconds)
+    }
 }
 
 extension AXScanner: ContextScanning {}
@@ -41,6 +49,7 @@ public final class ContextRefresher: TapFollowUp, @unchecked Sendable {
     private let scanner: any ContextScanning
     private let focus: any FocusCacheReading
     private let mode: @Sendable () -> SupervimMode
+    private let isExcluded: @Sendable (String) -> Bool
     private let publish: @Sendable (CommandSnapshot) -> Void
     private let modeChanged: @Sendable () -> Void
     private let windows: (any FrontWindowReading)?
@@ -68,17 +77,19 @@ public final class ContextRefresher: TapFollowUp, @unchecked Sendable {
         publish: @escaping @Sendable (CommandSnapshot) -> Void,
         modeChanged: @escaping @Sendable () -> Void = {},
         windows: (any FrontWindowReading)? = nil,
+        isExcluded: @escaping @Sendable (String) -> Bool = { _ in false },
         limits: TreeWalkLimits = .standard,
         settleMilliseconds: Int = 200,
         retryDelays: [Int] = ContextRefresher.defaultRetryDelays,
         clickDelays: [Int] = ContextRefresher.defaultClickDelays,
         unknownKeyIntervalMilliseconds: Int = 150,
         scanBudgetMilliseconds: Double? = nil,
-        clock: @escaping @Sendable () -> Double = { Date().timeIntervalSince1970 * 1_000 }
+        clock: @escaping @Sendable () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000 }
     ) {
         self.scanner = scanner
         self.focus = focus
         self.mode = mode
+        self.isExcluded = isExcluded
         self.work = work
         self.publish = publish
         self.modeChanged = modeChanged
@@ -102,15 +113,24 @@ public final class ContextRefresher: TapFollowUp, @unchecked Sendable {
     }
 
     public func pointerClicked() {
+        guard !isDormant() else {
+            return
+        }
         for delay in clickDelays {
             work.run(afterMilliseconds: delay) { [weak self] in
-                self?.readFocusNow(retry: 0)
+                guard let self, !self.isDormant() else {
+                    return
+                }
+                self.readFocusNow(retry: 0)
             }
         }
         scheduleScan()
     }
 
     public func keyWhileFocusUnknown() {
+        guard !isDormant() else {
+            return
+        }
         let now = clock()
         lock.lock()
         let due = now - lastUnknownKeyRead >= Double(unknownKeyIntervalMilliseconds)
@@ -188,7 +208,18 @@ public final class ContextRefresher: TapFollowUp, @unchecked Sendable {
         }
     }
 
+    private func isDormant() -> Bool {
+        if mode() == .paused {
+            return true
+        }
+        let bundle = focus.currentFocus().bundleIdentifier
+        return !bundle.isEmpty && isExcluded(bundle)
+    }
+
     private func scheduleScan() {
+        if isDormant() {
+            return
+        }
         lock.lock()
         scanEpoch += 1
         let epoch = scanEpoch
@@ -202,13 +233,13 @@ public final class ContextRefresher: TapFollowUp, @unchecked Sendable {
         lock.lock()
         let current = scanEpoch == epoch
         lock.unlock()
-        guard current else {
+        guard current, !isDormant() else {
             return
         }
         if case .hint = mode() {
             return
         }
-        _ = scanner.scanWindow(budgetMilliseconds: scanBudgetMilliseconds)
+        _ = scanner.scanWindow(budgetMilliseconds: scanBudgetMilliseconds, allowExpansion: false)
     }
 
     private func adopt(_ scan: WindowScan) {

@@ -129,17 +129,17 @@ public final class NormalCommandSession: @unchecked Sendable {
         if let dismissed = dismissedHelp(event) {
             return dismissed
         }
-        return finish(pipeline.wiring.handleKeyDown(event), hintKeyCode: nil)
+        return finish(pipeline.wiring.decideKeyDown(event), hintKeyCode: nil)
     }
 
     public func handleSystemRecord(_ record: SystemKeyRecord) -> CommandPerformance {
-        if let event = SystemKeyTranslation.keyEvent(from: record), let dismissed = dismissedHelp(event) {
+        if help != nil, let event = SystemKeyTranslation.keyEvent(from: record), let dismissed = dismissedHelp(event) {
             return dismissed
         }
-        let outcome = pipeline.wiring.handleSystemRecord(record)
-        guard let decision = outcome.decision else {
+        let decided = pipeline.wiring.decideSystemRecord(record)
+        guard let keyContext = decided.context else {
             return CommandPerformance(
-                delivery: outcome.delivery,
+                delivery: decided.outcome.delivery,
                 mode: decider.mode,
                 decision: nil,
                 outcomes: [],
@@ -147,10 +147,12 @@ public final class NormalCommandSession: @unchecked Sendable {
                 swallowReason: nil
             )
         }
-        return finish(decision, hintKeyCode: record.keyCode)
+        return finish(keyContext, hintKeyCode: record.keyCode)
     }
 
-    private func finish(_ decision: EventDecision, hintKeyCode: UInt16?) -> CommandPerformance {
+    private func finish(_ keyContext: KeyContextDecision, hintKeyCode: UInt16?) -> CommandPerformance {
+        let decision = keyContext.decision
+        let composerRect = heldRect(keyContext.heldInputFrame)
         let prepared = CommandFollowThrough.prepare(decision)
         let wantsActuation = decision.delivery == .swallow && !prepared.actuatorActions.isEmpty
         let wantsFocus = decision.delivery == .swallow && prepared.requestsFocus
@@ -163,14 +165,14 @@ public final class NormalCommandSession: @unchecked Sendable {
             let point = scrolling ? pointer.currentPointer() : nil
             let ready = scrolling && snapshot.scrollCatalogReady
             let context = ActuationContext(
-                bundleIdentifier: pipeline.cache.currentFocus().bundleIdentifier,
+                bundleIdentifier: keyContext.focus.bundleIdentifier,
                 pointer: point,
                 scrollAreas: ready
                     ? ScrollAreaCatalog.retarget(snapshot.scrollAreas, pointer: point, focus: snapshot.focusPoint)
                     : [],
                 windowFrame: scrolling ? (snapshot.windowFrame ?? windows?.frontWindowFrame()) : nil,
                 structuralAreas: ready ? snapshot.structuralAreas : [],
-                composerFrame: scrolling ? holdingComposer(mode: decider.mode) : nil
+                composerFrame: scrolling ? composerRect : nil
             )
             for action in prepared.actuatorActions {
                 let outcome = actuator.perform(action, context: context)
@@ -191,7 +193,7 @@ public final class NormalCommandSession: @unchecked Sendable {
         if delivery == .swallow, reason == nil {
             delivery = .passThrough
         }
-        if holdingComposer(mode: decision.mode) != nil,
+        if composerRect != nil,
            !prepared.actuatorActions.isEmpty,
            prepared.actuatorActions.allSatisfy(isScroll),
            delivery == .passThrough
@@ -202,7 +204,7 @@ public final class NormalCommandSession: @unchecked Sendable {
         var mode = decision.mode
         var focusedPath: [Int]?
         if wantsFocus, let snapshot, delivery == .swallow {
-            let focused = focusFirstInput(snapshot)
+            let focused = focusFirstInput(snapshot, bundle: keyContext.focus.bundleIdentifier)
             focusedPath = focused.path
             mode = focused.mode
         }
@@ -283,15 +285,11 @@ public final class NormalCommandSession: @unchecked Sendable {
         )
     }
 
-    private func holdingComposer(mode: SupervimMode) -> ActuatorRect? {
-        guard mode == .normal else {
-            return nil
-        }
-        let focus = pipeline.cache.currentFocus()
-        guard focus.editability == .editable, focus.elementIdentity != nil, let frame = focus.frame else {
-            return nil
-        }
-        guard frame.width > 0, frame.height > 0, frame.x.isFinite, frame.y.isFinite else {
+    private func heldRect(_ frame: FocusFrame?) -> ActuatorRect? {
+        guard let frame,
+              frame.width > 0, frame.height > 0,
+              frame.x.isFinite, frame.y.isFinite
+        else {
             return nil
         }
         return ActuatorRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
@@ -300,8 +298,7 @@ public final class NormalCommandSession: @unchecked Sendable {
     /// `gi`. Accessibility focus is tried first. A failed focus clicks the
     /// field. Insert is entered explicitly. An app with no text field and no
     /// plausible composer shows a banner instead of clicking a random point.
-    private func focusFirstInput(_ snapshot: CommandSnapshot) -> (path: [Int]?, mode: SupervimMode) {
-        let bundle = pipeline.cache.currentFocus().bundleIdentifier
+    private func focusFirstInput(_ snapshot: CommandSnapshot, bundle: String) -> (path: [Int]?, mode: SupervimMode) {
         switch snapshot.firstInput {
         case .found(let target):
             let center = ActuatorPoint(

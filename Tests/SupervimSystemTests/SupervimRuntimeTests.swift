@@ -179,6 +179,23 @@ final class SupervimRuntimeTests: XCTestCase {
         XCTAssertEqual(outcome.decision?.actions, [CommandMap().action(for: .scrollDown)])
         XCTAssertEqual(observer.count, 1)
         XCTAssertFalse(fixture.poster.effects.isEmpty)
+
+        _ = adapter.handleSystemRecord(
+            SystemKeyRecord(kind: .keyUp, keyCode: 0x26, modifierFlags: 0, unicode: "j")
+        )
+        _ = adapter.handleSystemRecord(
+            SystemKeyRecord(kind: .flagsChanged, keyCode: 0x38, modifierFlags: SystemModifierMask.shift, unicode: "")
+        )
+        _ = adapter.handleSystemRecord(
+            SystemKeyRecord(
+                kind: .keyDown,
+                keyCode: 0x26,
+                modifierFlags: 0,
+                unicode: "j",
+                sourceUserData: SynthesizedEventMark.userData
+            )
+        )
+        XCTAssertEqual(observer.count, 1, "ignored and synthesized events must not wake the menu")
     }
 
     func testMacHookAssemblyDoesNotPromptForPermission() throws {

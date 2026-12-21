@@ -38,7 +38,7 @@ public final class CGEventTapSession: EventTapInstalling, @unchecked Sendable {
         if parts != nil {
             return
         }
-        let eventMask = eventBit(.keyDown) | eventBit(.keyUp) | eventBit(.flagsChanged) | eventBit(.leftMouseDown)
+        let eventMask = eventBit(.keyDown) | eventBit(.leftMouseDown)
         guard let created = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
@@ -247,7 +247,7 @@ private extension SystemKeyRecord {
         default:
             kind = .other
         }
-        let unicode = keyboardString(of: event)
+        let unicode = kind == .keyDown ? keyboardString(of: event) : ""
         let keyCode = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
         let userData = event.getIntegerValueField(.eventSourceUserData)
         self.init(

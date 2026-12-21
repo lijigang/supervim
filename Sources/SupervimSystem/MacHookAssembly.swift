@@ -22,10 +22,17 @@ public enum MenuHookAssembly {
         observer: any RuntimeObserving,
         misses: HintMissBanner = HintMissBanner()
     ) -> SupervimRuntime {
+        let ownBundle = Bundle.main.bundleIdentifier ?? ""
+        let isExcludedApp: @Sendable (String) -> Bool = { bundle in
+            if !ownBundle.isEmpty, BundleIdentity.matches(bundle, ownBundle) {
+                return true
+            }
+            return decider.settingsSnapshot().isExcluded(bundleIdentifier: bundle)
+        }
         let scrollElements = AXElementStore()
         let focuser = AXInputFocuser()
         let reader = AXSystemReader(scrollElements: scrollElements, inputs: focuser)
-        let relay = FocusRelay(inner: AXFocusSignal())
+        let relay = FocusRelay(inner: AXFocusSignal(shouldObserve: { !isExcludedApp($0) }))
         let pipeline = FocusPipeline(
             decider: decider,
             reader: reader,
@@ -74,7 +81,8 @@ public enum MenuHookAssembly {
             work: scanWork,
             publish: { snapshot in session.replaceSnapshot(snapshot) },
             modeChanged: { menu.runtimeDidHandle(nil) },
-            windows: CGFrontWindow()
+            windows: CGFrontWindow(),
+            isExcluded: isExcludedApp
         )
         relay.attach(refresher)
         misses.onReport {

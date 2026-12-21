@@ -290,16 +290,22 @@ public final class SystemVisionHints: VisionHintServing, @unchecked Sendable {
     }
 
     private func backingScale(for frame: ActuatorRect) -> Double {
-        let screens = NSScreen.screens
-        guard let primary = screens.first else {
-            return 2
+        let bounds = CGRect(x: frame.x, y: frame.y, width: max(frame.width, 1), height: max(frame.height, 1))
+        var display: CGDirectDisplayID = 0
+        var count: UInt32 = 0
+        let target: CGDirectDisplayID
+        if CGGetDisplaysWithRect(bounds, 1, &display, &count) == .success, count > 0 {
+            target = display
+        } else {
+            target = CGMainDisplayID()
         }
-        let centerY = frame.y + frame.height / 2
-        let point = CGPoint(x: frame.x + frame.width / 2, y: primary.frame.height - centerY)
-        for screen in screens where screen.frame.contains(point) {
-            return Double(screen.backingScaleFactor)
+        if let mode = CGDisplayCopyDisplayMode(target), mode.width > 0 {
+            let scale = Double(mode.pixelWidth) / Double(mode.width)
+            if scale.isFinite, scale >= 1 {
+                return scale
+            }
         }
-        return Double(primary.backingScaleFactor)
+        return 2
     }
 }
 
@@ -344,6 +350,7 @@ private final class ShareableWindowCache: @unchecked Sendable {
 
 /// Holds one screenshot across the capture task. The image is not sent anywhere.
 private final class CapturedImageSlot: @unchecked Sendable {
+    private static let timeoutSeconds = 2.0
     private let lock = NSLock()
     private let semaphore = DispatchSemaphore(value: 0)
     private var image: CGImage?
@@ -359,7 +366,7 @@ private final class CapturedImageSlot: @unchecked Sendable {
     }
 
     func wait() -> CGImage? {
-        semaphore.wait()
+        _ = semaphore.wait(timeout: .now() + Self.timeoutSeconds)
         lock.lock()
         defer { lock.unlock() }
         return image

@@ -3,6 +3,7 @@ import SupervimCore
 
 public protocol KeyDeciding: AnyObject, Sendable {
     func handleKeyDown(_ event: KeyEvent, cache: CachedFocus) -> EventDecision
+    func decideKeyDown(_ event: KeyEvent, cache: CachedFocus) -> KeyContextDecision
     func updateCache(_ cache: CachedFocus) -> EventDecision
     func endHint(_ reason: HintEnd) -> EventDecision
     func acceptPointerClick(x: Double, y: Double) -> EventDecision
@@ -201,7 +202,7 @@ public final class SystemKeyClock: KeyTimeSource, @unchecked Sendable {
     public init() {}
 
     public func nowMilliseconds() -> Int64 {
-        Int64((Date().timeIntervalSince1970 * 1000.0).rounded())
+        Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000)
     }
 }
 
@@ -210,7 +211,6 @@ public final class EventTapWiring: @unchecked Sendable {
     private let decider: any KeyDeciding
     private let cache: any FocusCacheReading
     private let scanner: any AccessibilityScanning
-    private let lock = NSLock()
 
     public init(
         decider: any KeyDeciding,
@@ -223,40 +223,40 @@ public final class EventTapWiring: @unchecked Sendable {
     }
 
     public func handleKeyDown(_ event: KeyEvent) -> EventDecision {
-        lock.lock()
-        defer { lock.unlock() }
-        return decide(event)
+        decideKeyDown(event).decision
+    }
+
+    public func decideKeyDown(_ event: KeyEvent) -> KeyContextDecision {
+        decider.decideKeyDown(event, cache: cache.currentFocus())
     }
 
     public func handleSystemRecord(_ record: SystemKeyRecord) -> SystemKeyOutcome {
-        lock.lock()
-        defer { lock.unlock() }
+        decideSystemRecord(record).outcome
+    }
+
+    public func decideSystemRecord(_ record: SystemKeyRecord) -> (outcome: SystemKeyOutcome, context: KeyContextDecision?) {
         if record.sourceUserData == SynthesizedEventMark.userData {
-            return SystemKeyOutcome(delivery: .passThrough, decision: nil)
+            return (SystemKeyOutcome(delivery: .passThrough, decision: nil), nil)
         }
         if let x = record.pointerX, let y = record.pointerY {
+            let snapshot = cache.currentFocus()
             let decision = decider.acceptPointerClick(x: x, y: y)
-            return SystemKeyOutcome(delivery: .passThrough, decision: decision)
+            let context = KeyContextDecision(decision: decision, focus: snapshot, heldInputFrame: nil)
+            return (SystemKeyOutcome(delivery: .passThrough, decision: decision), context)
         }
         guard let event = SystemKeyTranslation.keyEvent(from: record) else {
-            return SystemKeyOutcome(delivery: .passThrough, decision: nil)
+            return (SystemKeyOutcome(delivery: .passThrough, decision: nil), nil)
         }
-        let decision = decide(event)
-        return SystemKeyOutcome(delivery: decision.delivery, decision: decision)
+        let context = decideKeyDown(event)
+        return (SystemKeyOutcome(delivery: context.decision.delivery, decision: context.decision), context)
     }
 
     public func publishCachedFocus() -> EventDecision {
-        lock.lock()
-        defer { lock.unlock() }
-        return decider.updateCache(cache.currentFocus())
+        decider.updateCache(cache.currentFocus())
     }
 
     /// Outside the key hook. Task 8 supplies the real walk.
     public func refreshFocus() -> CachedFocus {
         scanner.scanFocus()
-    }
-
-    private func decide(_ event: KeyEvent) -> EventDecision {
-        decider.handleKeyDown(event, cache: cache.currentFocus())
     }
 }

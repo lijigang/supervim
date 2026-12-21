@@ -251,8 +251,7 @@ public final class AXSystemReader: AccessibilityReading, @unchecked Sendable {
         elements.reserveCapacity(stored.bound.count)
         for bound in stored.bound {
             elements[ScrollTargetIdentity.identifier(path: bound.path)] = bound.node.element
-            if let node = copiedNode(at: bound.path, in: stored.root),
-               InputChoice.isTextInput(role: node.role, subrole: node.subrole) {
+            if bound.isTextInput {
                 inputs?.bindInput(bound.node.element, path: bound.path)
             }
         }
@@ -300,19 +299,8 @@ public final class AXSystemReader: AccessibilityReading, @unchecked Sendable {
         guard let root = walked.root else {
             return Walked(root: nil, walk: nil, unresponsive: walked.unresponsive)
         }
-        let token = ledger.store(StoredWalk(root: root, bound: walked.bound))
+        let token = ledger.store(StoredWalk(bound: walked.bound))
         return Walked(root: root, walk: token, unresponsive: walked.unresponsive)
-    }
-
-    private func copiedNode(at path: [Int], in root: AccessibilityElement) -> AccessibilityElement? {
-        var node = root
-        for index in path {
-            guard node.children.indices.contains(index) else {
-                return nil
-            }
-            node = node.children[index]
-        }
-        return node
     }
 
     /// The same accessibility element keeps one token across reads.
@@ -342,7 +330,6 @@ struct LiveNode: @unchecked Sendable {
 }
 
 private struct StoredWalk {
-    var root: AccessibilityElement
     var bound: [BoundNode<LiveNode>]
 }
 
@@ -553,6 +540,7 @@ private func attributeByAttribute(_ element: AXUIElement) -> AccessibilityElemen
 /// Observes focused-element changes and application activation.
 /// The callback only invokes the handler. It does not walk the window.
 public final class AXFocusSignal: FocusChangeSignaling, @unchecked Sendable {
+    private let shouldObserve: @Sendable (String) -> Bool
     private let lock = NSLock()
     private var handler: (@Sendable () -> Void)?
     private var observer: AXObserver?
@@ -564,7 +552,9 @@ public final class AXFocusSignal: FocusChangeSignaling, @unchecked Sendable {
     private var activationToken: NSObjectProtocol?
     #endif
 
-    public init() {}
+    public init(shouldObserve: @escaping @Sendable (String) -> Bool = { _ in true }) {
+        self.shouldObserve = shouldObserve
+    }
 
     public func start(_ handler: @escaping @Sendable () -> Void) {
         lock.lock()
@@ -621,6 +611,10 @@ public final class AXFocusSignal: FocusChangeSignaling, @unchecked Sendable {
 
     private func bind(pid: pid_t) {
         if pid == 0 {
+            return
+        }
+        if let identifier = bundleIdentifier(pid: pid), !shouldObserve(identifier) {
+            removeObserver()
             return
         }
         lock.lock()
