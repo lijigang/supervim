@@ -40,10 +40,19 @@ public struct ScrollCatalog: Equatable, Sendable {
 /// An empty path is the window root. A child path is indexes joined by `/`.
 public enum ScrollTargetIdentity {
     public static func identifier(path: [Int]) -> String {
-        if path.isEmpty {
+        guard let first = path.first else {
             return "root"
         }
-        return path.map(String.init).joined(separator: "/")
+        if path.count == 1 {
+            return String(first)
+        }
+        var result = String(first)
+        result.reserveCapacity(path.count * 3)
+        for index in path.dropFirst() {
+            result.append("/")
+            result.append(String(index))
+        }
+        return result
     }
 }
 
@@ -262,13 +271,15 @@ public enum ScrollAreaCatalog {
         _ body: (AccessibilityElement, [Int], Bool) -> Void
     ) -> Bool {
         let cursor = Cursor(limits: limits)
-        visit(root, path: [], depth: 0, isRoot: true, cursor: cursor, body: body)
+        var path: [Int] = []
+        path.reserveCapacity(min(limits.maxDepth, 32))
+        visit(root, path: &path, depth: 0, isRoot: true, cursor: cursor, body: body)
         return cursor.truncated
     }
 
     private static func visit(
         _ node: AccessibilityElement,
-        path: [Int],
+        path: inout [Int],
         depth: Int,
         isRoot: Bool,
         cursor: Cursor,
@@ -290,7 +301,9 @@ public enum ScrollAreaCatalog {
             return
         }
         for (index, child) in node.children.enumerated() {
-            visit(child, path: path + [index], depth: depth + 1, isRoot: false, cursor: cursor, body: body)
+            path.append(index)
+            visit(child, path: &path, depth: depth + 1, isRoot: false, cursor: cursor, body: body)
+            path.removeLast()
             if cursor.truncated {
                 return
             }

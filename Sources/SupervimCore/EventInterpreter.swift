@@ -128,6 +128,24 @@ public struct EventDecision: Equatable, Sendable {
     }
 }
 
+/// One key decision together with the focus snapshot and Esc-held composer frame
+/// captured atomically under the interpreter lock.
+public struct KeyContextDecision: Equatable, Sendable {
+    public var decision: EventDecision
+    public var focus: CachedFocus
+    public var heldInputFrame: FocusFrame?
+
+    public init(
+        decision: EventDecision,
+        focus: CachedFocus,
+        heldInputFrame: FocusFrame? = nil
+    ) {
+        self.decision = decision
+        self.focus = focus
+        self.heldInputFrame = heldInputFrame
+    }
+}
+
 /// Wires one key to ModeMachine, KeyParser, and CommandMap.
 ///
 /// The hook passes in a focus snapshot that was cached earlier. This type does not
@@ -221,6 +239,10 @@ public final class EventInterpreter<Clock: KeyTimeSource>: @unchecked Sendable {
     }
 
     public func handleKeyDown(_ event: KeyEvent, cache: CachedFocus) -> EventDecision {
+        decideKeyDown(event, cache: cache).decision
+    }
+
+    public func decideKeyDown(_ event: KeyEvent, cache: CachedFocus) -> KeyContextDecision {
         gate.lock()
         defer { gate.unlock() }
         let previous = machine.mode
@@ -247,7 +269,11 @@ public final class EventInterpreter<Clock: KeyTimeSource>: @unchecked Sendable {
         if let line = hintKeyLine(event, decision: decision, hold: holdLabel(before: holdBefore)) {
             ModeTrace.noteLine(line)
         }
-        return decision
+        return KeyContextDecision(
+            decision: decision,
+            focus: self.cache,
+            heldInputFrame: activeHeldInputFrame()
+        )
     }
 
     /// Applies a snapshot between keys. Does not scan and does not swallow a key.
@@ -465,6 +491,7 @@ public final class EventInterpreter<Clock: KeyTimeSource>: @unchecked Sendable {
     }
 
     private func decisionFromParser(_ event: KeyEvent, transition: Transition) -> EventDecision {
+        let wasPassNext = parser.isPassNextArmed
         let parsed = parser.handle(event)
         var delivery = KeyDelivery.passThrough
         var actions: [Action] = []
@@ -474,10 +501,20 @@ public final class EventInterpreter<Clock: KeyTimeSource>: @unchecked Sendable {
         for result in parsed.results {
             switch commands.disposition(for: result) {
             case .passThrough:
-                let step = machine.handle(.key(.other))
-                delivery = self.delivery(from: step.effects)
-                actions = []
-                effects.append(contentsOf: step.effects)
+                if !wasPassNext,
+                   heldComposer != nil,
+                   cache.editability == .editable,
+                   isPlainCharacter(event)
+                {
+                    delivery = .swallow
+                    actions = []
+                    effects.append(.swallowKey)
+                } else {
+                    let step = machine.handle(.key(.other))
+                    delivery = self.delivery(from: step.effects)
+                    actions = []
+                    effects.append(contentsOf: step.effects)
+                }
             case .swallow:
                 delivery = .swallow
             case .perform(let action):
@@ -495,6 +532,13 @@ public final class EventInterpreter<Clock: KeyTimeSource>: @unchecked Sendable {
                 case .enterInsert:
                     let step = machine.handle(.key(.manualInsert))
                     effects.append(contentsOf: step.effects)
+                    if heldComposer != nil {
+                        heldComposer = nil
+                        if cache.editability == .editable {
+                            let focusStep = machine.handle(.focus(.editable))
+                            effects.append(contentsOf: focusStep.effects)
+                        }
+                    }
                     delivery = .swallow
                     actions = [action]
                 case .beginHint(let click):
@@ -649,6 +693,29 @@ public final class EventInterpreter<Clock: KeyTimeSource>: @unchecked Sendable {
         case .character, .unnamed:
             return false
         }
+    }
+
+    private func isPlainCharacter(_ event: KeyEvent) -> Bool {
+        guard event.modifiers.intersection([.control, .option, .command]).isEmpty else {
+            return false
+        }
+        if case .character(let character) = event.identity {
+            return character != "\u{1B}"
+        }
+        return false
+    }
+
+    private func activeHeldInputFrame() -> FocusFrame? {
+        guard machine.mode == .normal,
+              let held = heldComposer,
+              cache.editability == .editable,
+              let frame = cache.frame ?? held.frame,
+              frame.width > 0, frame.height > 0,
+              frame.x.isFinite, frame.y.isFinite
+        else {
+            return nil
+        }
+        return frame
     }
 
     private func delivery(from effects: [ModeEffect]) -> KeyDelivery {

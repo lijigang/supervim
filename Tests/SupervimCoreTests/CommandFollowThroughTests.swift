@@ -212,6 +212,16 @@ final class CommandFollowThroughTests: XCTestCase {
             CommandFollowThrough.swallowReason(paused, actuated: false, focused: false, overlayClaimed: false),
             .pause
         )
+        let manualInsert = EventDecision(
+            delivery: .swallow,
+            mode: .insert,
+            actions: [.enterInsert],
+            modeEffects: [.swallowKey]
+        )
+        XCTAssertEqual(
+            CommandFollowThrough.swallowReason(manualInsert, actuated: false, focused: false, overlayClaimed: false),
+            .manualInsert
+        )
         let blur = EventDecision(
             delivery: .swallow,
             mode: .normal,
@@ -220,6 +230,25 @@ final class CommandFollowThroughTests: XCTestCase {
         XCTAssertEqual(
             CommandFollowThrough.swallowReason(blur, actuated: false, focused: false, overlayClaimed: false),
             .blur
+        )
+        let escapeBlur = EventDecision(
+            delivery: .swallow,
+            mode: .normal,
+            actions: [.escape],
+            modeEffects: [.swallowKey, .blurFocus]
+        )
+        XCTAssertEqual(
+            CommandFollowThrough.swallowReason(escapeBlur, actuated: false, focused: false, overlayClaimed: false),
+            .blur
+        )
+        let bareEscape = EventDecision(delivery: .swallow, mode: .normal, actions: [.escape])
+        XCTAssertNil(
+            CommandFollowThrough.swallowReason(bareEscape, actuated: false, focused: false, overlayClaimed: false)
+        )
+        let actuatedWithoutAction = EventDecision(delivery: .swallow, mode: .normal)
+        XCTAssertEqual(
+            CommandFollowThrough.swallowReason(actuatedWithoutAction, actuated: true, focused: false, overlayClaimed: false),
+            .actuator
         )
         let released = EventDecision(delivery: .passThrough, mode: .normal)
         XCTAssertNil(

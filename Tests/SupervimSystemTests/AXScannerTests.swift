@@ -80,6 +80,8 @@ final class AXScannerTests: XCTestCase {
         XCTAssertEqual(insert.mode, .insert)
         XCTAssertEqual(insert.delivery, .swallow)
         XCTAssertEqual(typed.pipeline.wiring.handleKeyDown(KeyEvent("k")).delivery, .passThrough)
+        typed.reader.focused = .value(AccessibilityElement(role: "AXWebArea", identity: "history"))
+        XCTAssertEqual(typed.pipeline.scanner.noteFocusChanged().mode, .normal)
 
         let clicked = makeFocusFixture()
         clicked.reader.focused = .value(composer)
@@ -720,6 +722,20 @@ final class AXScannerTests: XCTestCase {
         XCTAssertEqual(snapshot.elements.map(\.role), ["AXButton"])
         XCTAssertEqual(waiter.delays, [120, 120])
         XCTAssertEqual(reader.expansionAllows, [false, true])
+
+        let passiveReader = ChoiceReader()
+        let passiveWaiter = RecordingTreeWaiter()
+        let passive = FocusPipeline(
+            decider: EventInterpreter(clock: ManualKeyClock()),
+            reader: passiveReader,
+            signals: ScriptedFocusSignals(),
+            waiter: passiveWaiter,
+            populationDelayMilliseconds: 120
+        )
+        let background = passive.scanner.scanWindow(budgetMilliseconds: nil, allowExpansion: false)
+        XCTAssertEqual(background.hits, 0)
+        XCTAssertEqual(passiveWaiter.delays, [])
+        XCTAssertEqual(passiveReader.expansionAllows, [])
     }
 
     func testApplicationTreeIsUsedWhenEveryWindowAttributeIsMissing() {

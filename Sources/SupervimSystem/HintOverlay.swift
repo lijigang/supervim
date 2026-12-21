@@ -3,6 +3,14 @@ import SupervimCore
 
 public protocol ClickableQuerying: AnyObject, Sendable {
     func clickableElements() -> ClickableQuery
+    func clickableElements(allowExpansion: Bool) -> ClickableQuery
+}
+
+extension ClickableQuerying {
+    public func clickableElements(allowExpansion: Bool) -> ClickableQuery {
+        _ = allowExpansion
+        return clickableElements()
+    }
 }
 
 extension AXScanner: ClickableQuerying {}
@@ -279,7 +287,7 @@ public final class HintController: HintOverlayControlling, @unchecked Sendable {
             requestVision(ticket: ticket, bundle: bundle, axHitCount: 0)
         }
         let scanWatch = TraceStopwatch()
-        let query = querier.clickableElements()
+        let query = querier.clickableElements(allowExpansion: !early)
         cache.replace(query)
         let targets: [HintTarget]
         switch query {

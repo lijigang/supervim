@@ -57,6 +57,13 @@ public struct BoundNode<Node: Sendable>: Sendable {
     /// Child indices in the copied tree, from the root.
     public var path: [Int]
     public var node: Node
+    public var isTextInput: Bool
+
+    public init(path: [Int], node: Node, isTextInput: Bool = false) {
+        self.path = path
+        self.node = node
+        self.isTextInput = isTextInput
+    }
 }
 
 public struct WalkedTree<Node: Sendable>: Sendable {
@@ -180,7 +187,13 @@ public enum AccessibilityTreeWalker {
 
         return WalkedTree(
             root: entries.isEmpty ? nil : assemble(0, entries),
-            bound: entries.map { BoundNode(path: $0.path, node: $0.node) },
+            bound: entries.map {
+                BoundNode(
+                    path: $0.path,
+                    node: $0.node,
+                    isTextInput: InputChoice.isTextInput(role: $0.element.role, subrole: $0.element.subrole)
+                )
+            },
             read: entries.count,
             pruned: pruned,
             truncated: truncated,

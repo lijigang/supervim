@@ -134,11 +134,22 @@ public enum FocusClassification {
         in window: AccessibilityElement,
         limits: TreeWalkLimits
     ) -> (snapshot: ClickableSnapshot, visited: Int) {
+        let scanned = scannedWindow(in: window, limits: limits, inFocusedWindow: true)
+        return (scanned.snapshot, scanned.visited)
+    }
+
+    static func scannedWindow(
+        in window: AccessibilityElement,
+        limits: TreeWalkLimits,
+        inFocusedWindow: Bool
+    ) -> (snapshot: ClickableSnapshot, inputs: [InputCandidate], truncated: Bool, visited: Int) {
         var candidates: [ClickableCandidate] = []
+        var inputs: [InputCandidate] = []
         var visited = 0
         let windowRect = window.frame.map(hintRect)
         let truncated = walk(window, limits: limits, context: ClipContext()) { visit, context in
             visited += 1
+            noteInput(visit, context: context, window: windowRect, inFocusedWindow: inFocusedWindow, into: &inputs)
             if !visit.isRoot, hidesItsChildren(visit.node.role) {
                 noteCandidate(visit, context: context, window: windowRect, into: &candidates)
                 return .skipChildren
@@ -152,7 +163,7 @@ public enum FocusClassification {
             return .descend(next)
         }
         let kept = ClickableDedupe.resolve(candidates, window: windowRect)
-        return (ClickableSnapshot(elements: kept, truncated: truncated), visited)
+        return (ClickableSnapshot(elements: kept, truncated: truncated), inputs, truncated, visited)
     }
 
     @discardableResult
@@ -184,6 +195,34 @@ public enum FocusClassification {
         return candidates.count - 1
     }
 
+    private static func noteInput(
+        _ visit: WalkVisit,
+        context: ClipContext,
+        window: HintRect?,
+        inFocusedWindow: Bool,
+        into inputs: inout [InputCandidate]
+    ) {
+        guard !visit.isRoot,
+              editability(of: visit.node) == .editable,
+              InputChoice.isTextInput(role: visit.node.role, subrole: visit.node.subrole),
+              let raw = visit.node.frame.map(hintRect),
+              let visible = HintGeometry.visibleElement(raw, window: window, ancestors: context.ancestors)
+        else {
+            return
+        }
+        inputs.append(
+            InputCandidate(
+                role: visit.node.role,
+                subrole: visit.node.subrole,
+                frame: visible,
+                path: visit.path,
+                editable: true,
+                identity: visit.node.identity,
+                inFocusedWindow: inFocusedWindow
+            )
+        )
+    }
+
     static func editableCandidates(
         in window: AccessibilityElement,
         limits: TreeWalkLimits,
@@ -192,27 +231,9 @@ public enum FocusClassification {
         var candidates: [InputCandidate] = []
         let windowRect = window.frame.map(hintRect)
         let truncated = walk(window, limits: limits, context: ClipContext()) { visit, context in
+            noteInput(visit, context: context, window: windowRect, inFocusedWindow: inFocusedWindow, into: &candidates)
             var next = context
             next.enter(visit.node)
-            guard !visit.isRoot,
-                  editability(of: visit.node) == .editable,
-                  InputChoice.isTextInput(role: visit.node.role, subrole: visit.node.subrole),
-                  let raw = visit.node.frame.map(hintRect),
-                  let visible = HintGeometry.visibleElement(raw, window: windowRect, ancestors: context.ancestors)
-            else {
-                return .descend(next)
-            }
-            candidates.append(
-                InputCandidate(
-                    role: visit.node.role,
-                    subrole: visit.node.subrole,
-                    frame: visible,
-                    path: visit.path,
-                    editable: true,
-                    identity: visit.node.identity,
-                    inFocusedWindow: inFocusedWindow
-                )
-            )
             return .descend(next)
         }
         return (candidates, truncated)
@@ -1042,7 +1063,11 @@ public final class AXScanner: AccessibilityScanning, @unchecked Sendable {
     public static let hintScanBudgetMilliseconds = 1_000.0
 
     public func clickableElements() -> ClickableQuery {
-        scanWindow(budgetMilliseconds: Self.hintScanBudgetMilliseconds).clickables
+        clickableElements(allowExpansion: true)
+    }
+
+    public func clickableElements(allowExpansion: Bool) -> ClickableQuery {
+        scanWindow(budgetMilliseconds: Self.hintScanBudgetMilliseconds, allowExpansion: allowExpansion).clickables
     }
 
     /// Called with every finished scan, on the thread that scanned.
@@ -1060,12 +1085,17 @@ public final class AXScanner: AccessibilityScanning, @unchecked Sendable {
     /// one, the app is asked to expose its tree and the read is repeated.
     @discardableResult
     public func scanWindow(budgetMilliseconds: Double? = nil) -> WindowScan {
+        scanWindow(budgetMilliseconds: budgetMilliseconds, allowExpansion: true)
+    }
+
+    @discardableResult
+    public func scanWindow(budgetMilliseconds: Double?, allowExpansion: Bool) -> WindowScan {
         let watch = TraceStopwatch()
         let bundle = frontmostBundle()
         var expansion = "none"
         var retry = "none"
         var picked = readChoices(budgetMilliseconds)
-        if picked.hits == 0 {
+        if allowExpansion, picked.hits == 0 {
             let manual = reader.expandAccessibilityTree(allowEnhanced: false)
             if manual == .manual {
                 expansion = "manual"
@@ -1074,7 +1104,7 @@ public final class AXScanner: AccessibilityScanning, @unchecked Sendable {
                 retry = picked.hits > 0 ? "hits" : "empty"
             }
         }
-        if picked.hits == 0 {
+        if allowExpansion, picked.hits == 0 {
             let enhanced = reader.expandAccessibilityTree(allowEnhanced: true)
             if enhanced == .enhanced {
                 expansion = expansion == "manual" ? "manual+enhanced" : "enhanced"
@@ -1142,17 +1172,23 @@ public final class AXScanner: AccessibilityScanning, @unchecked Sendable {
             guard choice.found, let element = choice.element else {
                 return false
             }
-            let counted = FocusClassification.countedClickables(in: element, limits: limits)
+            let scanned = FocusClassification.scannedWindow(
+                in: element,
+                limits: limits,
+                inFocusedWindow: choice.source == "focused" || choice.source == "application"
+            )
             picks.append(ScanPick(
-                query: .elements(counted.snapshot),
-                visited: counted.visited,
-                hits: counted.snapshot.elements.count,
+                query: .elements(scanned.snapshot),
+                inputs: scanned.inputs,
+                truncated: scanned.truncated,
+                visited: scanned.visited,
+                hits: scanned.snapshot.elements.count,
                 window: choice.source,
                 found: 1,
                 root: element,
                 walk: choice.walk
             ))
-            return counted.snapshot.elements.count > 0
+            return scanned.snapshot.elements.count > 0
         }
         if ModeTrace.isEnabled {
             if choices.isEmpty {
@@ -1176,12 +1212,18 @@ public final class AXScanner: AccessibilityScanning, @unchecked Sendable {
                 found: 1,
                 children: root.children.count
             ))
-            let counted = FocusClassification.countedClickables(in: root, limits: limits)
-            if counted.snapshot.elements.count > 0 || picked.found == 0 {
+            let scanned = FocusClassification.scannedWindow(
+                in: root,
+                limits: limits,
+                inFocusedWindow: true
+            )
+            if scanned.snapshot.elements.count > 0 || picked.found == 0 {
                 picked = ScanPick(
-                    query: .elements(counted.snapshot),
-                    visited: counted.visited,
-                    hits: counted.snapshot.elements.count,
+                    query: .elements(scanned.snapshot),
+                    inputs: scanned.inputs,
+                    truncated: scanned.truncated,
+                    visited: scanned.visited,
+                    hits: scanned.snapshot.elements.count,
                     window: "application",
                     found: 1,
                     root: root,
@@ -1195,16 +1237,11 @@ public final class AXScanner: AccessibilityScanning, @unchecked Sendable {
     /// The first input of the window that was picked. Its path is a path in
     /// that window's walk, which is the walk `adoptWalk` kept.
     private func firstInput(in picked: ScanPick) -> EditableInputQuery {
-        guard let root = picked.root else {
+        guard picked.root != nil else {
             return .unavailable
         }
-        let found = FocusClassification.editableCandidates(
-            in: root,
-            limits: limits,
-            inFocusedWindow: picked.window == "focused" || picked.window == "application"
-        )
         let lastFocused = cache.currentFocus().elementIdentity
-        if let best = InputChoice.best(found.candidates, lastFocusedIdentity: lastFocused, window: nil) {
+        if let best = InputChoice.best(picked.inputs, lastFocusedIdentity: lastFocused, window: nil) {
             return .found(
                 EditableInputTarget(
                     role: best.role,
@@ -1219,7 +1256,7 @@ public final class AXScanner: AccessibilityScanning, @unchecked Sendable {
                 )
             )
         }
-        return found.truncated ? .unavailable : .none
+        return picked.truncated ? .unavailable : .none
     }
 
     private func frontmostBundle() -> String {
@@ -1365,6 +1402,8 @@ public final class FocusPipeline: @unchecked Sendable {
 
 private struct ScanPick {
     var query: ClickableQuery
+    var inputs: [InputCandidate] = []
+    var truncated: Bool = false
     var visited: Int
     var hits: Int
     var window: String
@@ -1409,13 +1448,15 @@ private func walk<Context>(
     _ body: (WalkVisit, Context) -> WalkStep<Context>
 ) -> Bool {
     let cursor = WalkCursor(limits: limits)
-    visit(root, path: [], depth: 0, isRoot: true, context: context, cursor: cursor, body: body)
+    var path: [Int] = []
+    path.reserveCapacity(min(limits.maxDepth, 32))
+    visit(root, path: &path, depth: 0, isRoot: true, context: context, cursor: cursor, body: body)
     return cursor.truncated
 }
 
 private func visit<Context>(
     _ node: AccessibilityElement,
-    path: [Int],
+    path: inout [Int],
     depth: Int,
     isRoot: Bool,
     context: Context,
@@ -1451,15 +1492,17 @@ private func visit<Context>(
         return
     }
     for (index, child) in node.children.enumerated() {
+        path.append(index)
         visit(
             child,
-            path: path + [index],
+            path: &path,
             depth: depth + 1,
             isRoot: false,
             context: inherited,
             cursor: cursor,
             body: body
         )
+        path.removeLast()
         if cursor.stopped {
             return
         }

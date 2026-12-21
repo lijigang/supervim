@@ -92,6 +92,7 @@ final class HintAsyncTests: XCTestCase {
         rig.work.runPending()
         XCTAssertEqual(vision.readsWhenAsked, [0], "the screenshot should be under way while the tree is walked")
         XCTAssertEqual(vision.hitCounts, [0])
+        XCTAssertEqual(rig.querier.expansionFlags, [false], "listed vision apps skip the 240ms AX expansion sleep")
         XCTAssertEqual(rig.presenter.shown.last?.markers.count, 1)
     }
 
@@ -104,6 +105,7 @@ final class HintAsyncTests: XCTestCase {
         rig.work.runPending()
         XCTAssertEqual(vision.readsWhenAsked, [1])
         XCTAssertEqual(vision.hitCounts, [0])
+        XCTAssertEqual(rig.querier.expansionFlags, [true])
         XCTAssertEqual(rig.presenter.shown.last?.markers.count, 1)
     }
 
@@ -202,6 +204,7 @@ private final class SlowClickables: ClickableQuerying, @unchecked Sendable {
     private let elements: [ClickableElement]
     private let lock = NSLock()
     private var count = 0
+    private var expansions: [Bool] = []
     var onRead: (@Sendable () -> Void)?
 
     init(elements: [ClickableElement]) {
@@ -214,9 +217,20 @@ private final class SlowClickables: ClickableQuerying, @unchecked Sendable {
         return count
     }
 
+    var expansionFlags: [Bool] {
+        lock.lock()
+        defer { lock.unlock() }
+        return expansions
+    }
+
     func clickableElements() -> ClickableQuery {
+        clickableElements(allowExpansion: true)
+    }
+
+    func clickableElements(allowExpansion: Bool) -> ClickableQuery {
         lock.lock()
         count += 1
+        expansions.append(allowExpansion)
         lock.unlock()
         onRead?()
         return .elements(ClickableSnapshot(elements: elements, truncated: false))

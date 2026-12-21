@@ -185,6 +185,29 @@ final class ContextRefreshTests: XCTestCase {
         XCTAssertEqual(rig.scanner.focusReads, 1)
     }
 
+    func testPausedAndExcludedAppsDoNotWalkTheWindowOrPollClicks() {
+        let paused = RefreshRig()
+        paused.mode.value = .paused
+        paused.refresher.focusMayHaveChanged()
+        paused.refresher.pointerClicked()
+        paused.refresher.keyWhileFocusUnknown()
+        paused.work.advance(milliseconds: 500)
+        XCTAssertEqual(paused.scanner.focusReads, 1)
+        XCTAssertEqual(paused.scanner.scans, 0)
+
+        let excluded = RefreshRig(excluded: ["com.apple.Terminal"])
+        excluded.scanner.bundle = "com.apple.Terminal"
+        excluded.refresher.focusMayHaveChanged()
+        excluded.work.advance(milliseconds: 500)
+        XCTAssertEqual(excluded.scanner.focusReads, 1, "one focus read learns the excluded bundle")
+        XCTAssertEqual(excluded.scanner.scans, 0, "excluded apps must not be walked in the background")
+        excluded.refresher.pointerClicked()
+        excluded.refresher.keyWhileFocusUnknown()
+        excluded.work.advance(milliseconds: 500)
+        XCTAssertEqual(excluded.scanner.focusReads, 1)
+        XCTAssertEqual(excluded.scanner.scans, 0)
+    }
+
     func testAHintScanIsAdoptedAndCancelsThePendingWalk() {
         let rig = RefreshRig()
         rig.refresher.focusMayHaveChanged()
@@ -425,7 +448,7 @@ private final class RefreshRig {
         sink.value
     }
 
-    init() {
+    init(excluded: Set<String> = []) {
         scanner.cache = cache
         refresher = ContextRefresher(
             scanner: scanner,
@@ -435,6 +458,7 @@ private final class RefreshRig {
             publish: { [sink] snapshot in sink.value.append(snapshot) },
             modeChanged: { [modeChanges] in modeChanges.add("mode") },
             windows: FixedWindow(),
+            isExcluded: { excluded.contains($0) },
             clock: { [now] in now.value }
         )
     }

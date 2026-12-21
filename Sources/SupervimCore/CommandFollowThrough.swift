@@ -40,6 +40,7 @@ public enum SwallowReason: Equatable, Sendable {
     case pause
     case overlay
     case blur
+    case manualInsert
 }
 
 public enum CommandFollowThrough {
@@ -90,11 +91,21 @@ public enum CommandFollowThrough {
         guard decision.delivery == .swallow else {
             return nil
         }
-        if decision.actions.contains(where: isPassNext) {
-            return .passNext
-        }
-        if decision.actions.contains(where: isFocus) {
-            return .focus
+        for action in decision.actions {
+            switch action {
+            case .passNextKey:
+                return .passNext
+            case .focusFirstInput:
+                return .focus
+            case .enterInsert:
+                return .manualInsert
+            case .beginHint, .showHelp:
+                return overlayClaimed ? .overlay : nil
+            case .scroll, .sendShortcut, .sequence:
+                return .actuator
+            case .escape:
+                break
+            }
         }
         if decision.modeEffects.contains(.blurFocus) {
             return .blur
@@ -105,7 +116,7 @@ public enum CommandFollowThrough {
         if decision.overlay != nil {
             return overlayClaimed ? .overlay : nil
         }
-        if actuated || decision.actions.contains(where: isActuatorAction) {
+        if actuated {
             return .actuator
         }
         if decision.actions.isEmpty {
@@ -119,28 +130,5 @@ public enum CommandFollowThrough {
             return true
         }
         return false
-    }
-
-    private static func isPassNext(_ action: Action) -> Bool {
-        if case .passNextKey = action {
-            return true
-        }
-        return false
-    }
-
-    private static func isFocus(_ action: Action) -> Bool {
-        if case .focusFirstInput = action {
-            return true
-        }
-        return false
-    }
-
-    private static func isActuatorAction(_ action: Action) -> Bool {
-        switch action {
-        case .scroll, .sendShortcut, .sequence:
-            return true
-        case .beginHint, .showHelp, .focusFirstInput, .passNextKey, .escape, .enterInsert:
-            return false
-        }
     }
 }

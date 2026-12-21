@@ -141,6 +141,14 @@ public enum ScrollTargeting {
         guard let aim = aim(context: context, direction: direction) else {
             return nil
         }
+        return effects(aim: aim, direction: direction, amount: amount)
+    }
+
+    public static func effects(
+        aim: ScrollAim,
+        direction: ScrollDirection,
+        amount: ScrollAmount
+    ) -> [ActuatorEffect]? {
         let scroll: ActuatorEffect
         switch amount {
         case .edge:

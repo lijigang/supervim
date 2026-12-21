@@ -130,6 +130,10 @@ public struct KeyParser<Clock: KeyTimeSource>: Sendable {
         passNextArmed = false
     }
 
+    public var isPassNextArmed: Bool {
+        passNextArmed
+    }
+
     public mutating func handle(_ event: KeyEvent) -> KeyParseStep {
         if passNextArmed {
             passNextArmed = false

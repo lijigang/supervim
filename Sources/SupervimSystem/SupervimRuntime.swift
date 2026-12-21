@@ -125,7 +125,9 @@ public final class SessionTapAdapter: SystemKeyHandling, @unchecked Sendable {
                 fields: [("delivery", performance.delivery == .swallow ? "swallow" : "pass")]
             )
         }
-        observer.runtimeDidHandle(performance.decision)
+        if let decision = performance.decision {
+            observer.runtimeDidHandle(decision)
+        }
         return SystemKeyOutcome(delivery: performance.delivery, decision: performance.decision)
     }
 }

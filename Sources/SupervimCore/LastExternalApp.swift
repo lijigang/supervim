@@ -67,10 +67,10 @@ public final class LastExternalApp: FrontmostBundleProviding, @unchecked Sendabl
     }
 }
 
-enum BundleIdentity {
+public enum BundleIdentity {
     /// Case is ignored, so Supervim's identifier in another case is still
     /// Supervim. An empty identifier matches nothing.
-    static func matches(_ left: String, _ right: String) -> Bool {
+    public static func matches(_ left: String, _ right: String) -> Bool {
         let first = left.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let second = right.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return !first.isEmpty && first == second

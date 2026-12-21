@@ -156,7 +156,17 @@ final class MenuBarApplication: NSObject, NSApplicationDelegate, ExclusionSettin
     private func refreshAfterHook() {
         try? session.noteExternalDecision()
         installMenu()
-        settingsPanel?.render(session.editor())
+        renderSettingsIfVisible()
+    }
+
+    private func renderSettingsIfVisible() {
+        guard let settingsPanel else {
+            return
+        }
+        let current = session.editor()
+        if current.isVisible {
+            settingsPanel.render(current)
+        }
     }
 
     func exclusionPanelDidAddFrontmost() {
@@ -336,7 +346,7 @@ final class MenuBarApplication: NSObject, NSApplicationDelegate, ExclusionSettin
     /// The add button names the app it would add, so it is redrawn when
     /// another app comes to the front.
     private func externalAppChanged() {
-        settingsPanel?.render(session.editor())
+        renderSettingsIfVisible()
     }
 
     private func tag(for kind: MenuCommandKind) -> Int {
