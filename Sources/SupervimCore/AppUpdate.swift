@@ -350,7 +350,7 @@ public enum AppUpdateCheckOutcome: Equatable, Sendable {
     case upToDate(current: ReleaseVersion)
     case updateAvailable(current: ReleaseVersion, release: AvailableRelease)
 
-    public static func evaluate(current: ReleaseVersion, latest: AvailableRelease) -> AppUpdateCheckOutcome {
+    public static func evaluate(currentVersion current: ReleaseVersion, latest: AvailableRelease) -> AppUpdateCheckOutcome {
         if latest.version > current {
             return .updateAvailable(current: current, release: latest)
         }
