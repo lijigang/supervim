@@ -88,7 +88,7 @@ public struct AvailableRelease: Equatable, Sendable {
     }
 }
 
-public enum AppUpdateError: Error, Equatable, Sendable {
+public enum AppUpdateError: Error, LocalizedError, Equatable, Sendable {
     case notInstalledInAppBundle
     case runningFromDiskImage
     case runningFromTranslocatedPath
@@ -111,6 +111,10 @@ public enum AppUpdateError: Error, Equatable, Sendable {
     case signingIdentityChanged
     case stagingFailed(String)
     case relaunchFailed(String)
+
+    public var errorDescription: String? {
+        userMessage
+    }
 
     public var userMessage: String {
         switch self {
@@ -279,7 +283,7 @@ public enum InstallTargetValidation {
     }
 }
 
-/// Parsed fields from `codesign -d -r-` designated requirement output.
+/// Parsed fields from `codesign -dv -r-` signature and designated requirement output.
 public struct DesignatedRequirement: Equatable, Sendable {
     public var identifier: String?
     public var certificateLeafSHA1: String?
@@ -292,12 +296,21 @@ public struct DesignatedRequirement: Equatable, Sendable {
     }
 
     public static func parse(_ codesignOutput: String) -> DesignatedRequirement {
-        let designatedLine = codesignOutput
-            .split(whereSeparator: \.isNewline)
-            .first(where: { $0.contains("designated =>") })
-            .map(String.init) ?? codesignOutput
+        let lines = codesignOutput.split(whereSeparator: \.isNewline).map(String.init)
+        let designatedLine = lines.first(where: { $0.contains("designated =>") }) ?? codesignOutput
+        let requirementIdentifier = extractQuotedToken(after: "identifier \"", in: designatedLine)
+        let headerIdentifier = lines
+            .first(where: { $0.hasPrefix("Identifier=") })
+            .map { String($0.dropFirst("Identifier=".count)).trimmingCharacters(in: .whitespaces) }
+            .flatMap { $0.isEmpty ? nil : $0 }
 
-        let identifier = extractQuotedToken(after: "identifier \"", in: designatedLine)
+        let identifier: String?
+        if let requirementIdentifier, let headerIdentifier, requirementIdentifier != headerIdentifier {
+            identifier = nil
+        } else {
+            identifier = requirementIdentifier ?? headerIdentifier
+        }
+
         let rawLeaf = extractQuotedToken(after: "certificate leaf = H\"", in: designatedLine)
         let leaf: String?
         if let rawLeaf,

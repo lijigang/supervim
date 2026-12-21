@@ -489,7 +489,7 @@ public final class SystemAppUpdater: AppUpdating, Sendable {
 
         let candidateReqRun = try runProcess(
             executable: "/usr/bin/codesign",
-            arguments: ["-d", "-r-", candidateAppURL.path]
+            arguments: ["-dv", "-r-", candidateAppURL.path]
         )
         guard candidateReqRun.exitCode == 0 else {
             throw AppUpdateError.invalidCodeSignature(candidateReqRun.combinedOutput)
@@ -506,7 +506,7 @@ public final class SystemAppUpdater: AppUpdating, Sendable {
     private static func readDesignatedRequirementIfSigned(at bundleURL: URL) -> DesignatedRequirement? {
         guard let run = try? runProcess(
             executable: "/usr/bin/codesign",
-            arguments: ["-d", "-r-", bundleURL.path]
+            arguments: ["-dv", "-r-", bundleURL.path]
         ), run.exitCode == 0 else {
             return nil
         }

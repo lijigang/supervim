@@ -191,12 +191,20 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertFalse(stable.hasCDHash)
 
         let adHocOutput = """
-        designated => identifier "com.lijigang.supervim" and anchor apple generic and cdhash H"deadbeef"
+        Executable=/Applications/Supervim.app/Contents/MacOS/Supervim
+        Identifier=com.lijigang.supervim
+        designated => cdhash H"deadbeef"
         """
         let adHoc = DesignatedRequirement.parse(adHocOutput)
         XCTAssertEqual(adHoc.identifier, "com.lijigang.supervim")
         XCTAssertNil(adHoc.certificateLeafSHA1)
         XCTAssertTrue(adHoc.hasCDHash)
+
+        let mismatchedHeader = DesignatedRequirement.parse("""
+        Identifier=com.other.app
+        designated => identifier "com.lijigang.supervim" and certificate leaf = H"0123456789abcdef"
+        """)
+        XCTAssertNil(mismatchedHeader.identifier)
 
         let badLeaf = DesignatedRequirement.parse(
             "designated => identifier \"com.lijigang.supervim\" and certificate leaf = H\"not-hex\""
@@ -323,6 +331,7 @@ final class AppUpdateTests: XCTestCase {
             let alert = AppUpdateAlert.failed(error)
             XCTAssertEqual(alert.title, "Update Failed")
             XCTAssertFalse(alert.message.isEmpty)
+            XCTAssertEqual(error.localizedDescription, error.userMessage)
         }
     }
 
