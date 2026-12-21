@@ -310,10 +310,11 @@ final class EventTapTests: XCTestCase {
     func testSystemClockIsMonotonicMilliseconds() {
         let clock = SystemKeyClock()
         let first = clock.nowMilliseconds()
-        let wall = Int64((Date().timeIntervalSince1970 * 1000.0).rounded())
-        XCTAssertGreaterThan(first, 1_700_000_000_000)
-        XCTAssertLessThan(abs(first - wall), 5_000)
-        XCTAssertGreaterThanOrEqual(clock.nowMilliseconds(), first)
+        let uptime = Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000)
+        XCTAssertGreaterThan(first, 0)
+        XCTAssertLessThan(abs(uptime - first), 5_000)
+        Thread.sleep(forTimeInterval: 0.005)
+        XCTAssertGreaterThan(clock.nowMilliseconds(), first)
     }
 
     func testFakeInstallerIsNotRequiredForADecision() throws {
