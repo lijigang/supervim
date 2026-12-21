@@ -21,6 +21,7 @@ public enum MenuCommandKind: Equatable, Sendable {
     case pause
     case resume
     case settings
+    case checkForUpdates
     case quit
     case separator
 }
@@ -87,6 +88,7 @@ public struct ExclusionEditor: Equatable, Sendable {
 
 public enum MenuBarEffect: Equatable, Sendable {
     case show(MenuBarSnapshot)
+    case checkForUpdates(MenuBarSnapshot)
     case terminate
 }
 
@@ -96,6 +98,10 @@ public enum MenuBarEffect: Equatable, Sendable {
 /// Launch-at-login is stored here. `LoginItemRegistration` applies the saved flag.
 /// This type does not register a login item and does not install an event tap.
 public final class MenuBarController<Clock: KeyTimeSource>: @unchecked Sendable {
+    public static var defaultCheckForUpdatesTitle: String {
+        "Check for Updates…"
+    }
+
     private let repository: SettingsRepository
     private let interpreter: EventInterpreter<Clock>
     private let frontmost: any FrontmostBundleProviding
@@ -103,6 +109,8 @@ public final class MenuBarController<Clock: KeyTimeSource>: @unchecked Sendable 
     private var lastSaved: Settings
     private var settingsVisible = false
     private var notice = ""
+    private var updateInFlight = false
+    private var updateTitle = "Check for Updates…"
 
     /// `ownBundleIdentifier` is Supervim's own. It is never added to the
     /// exclusion list, whatever `frontmost` reports.
@@ -139,6 +147,7 @@ public final class MenuBarController<Clock: KeyTimeSource>: @unchecked Sendable 
                 MenuCommand(kind: .pause, title: "Pause", enabled: !paused),
                 MenuCommand(kind: .resume, title: "Resume", enabled: paused),
                 MenuCommand(kind: .settings, title: "Settings", enabled: true),
+                MenuCommand(kind: .checkForUpdates, title: updateTitle, enabled: !updateInFlight),
                 MenuCommand(kind: .separator, title: "", enabled: false),
                 MenuCommand(kind: .quit, title: "Quit Supervim", enabled: true),
             ]
@@ -178,11 +187,30 @@ public final class MenuBarController<Clock: KeyTimeSource>: @unchecked Sendable 
             settingsVisible = true
             notice = ""
             return .show(snapshot())
+        case .checkForUpdates:
+            guard !updateInFlight else {
+                return .show(snapshot())
+            }
+            updateInFlight = true
+            updateTitle = "Checking for Updates…"
+            return .checkForUpdates(snapshot())
         case .quit:
             return .terminate
         case .separator:
             return .show(snapshot())
         }
+    }
+
+    public func noteUpdateProgress(_ title: String) -> MenuBarSnapshot {
+        updateInFlight = true
+        updateTitle = title
+        return snapshot()
+    }
+
+    public func finishUpdateCheck() -> MenuBarSnapshot {
+        updateInFlight = false
+        updateTitle = Self.defaultCheckForUpdatesTitle
+        return snapshot()
     }
 
     public func handleKeyDown(_ event: KeyEvent, cache: CachedFocus) throws -> EventDecision {

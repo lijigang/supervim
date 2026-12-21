@@ -249,6 +249,8 @@ public enum MenuChrome {
             return "play.fill"
         case .settings:
             return "gearshape"
+        case .checkForUpdates:
+            return "arrow.triangle.2.circlepath"
         case .quit:
             return "power"
         case .separator:

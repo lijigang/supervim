@@ -44,6 +44,7 @@ fi
 
 sources=(
   "Sources/SupervimCore/MenuBarController.swift"
+  "Sources/SupervimCore/AppUpdate.swift"
 )
 
 found_binary=0

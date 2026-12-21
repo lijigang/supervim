@@ -193,6 +193,7 @@ public enum ChromeSnapshot {
                 MenuCommand(kind: .pause, title: "Pause", enabled: true),
                 MenuCommand(kind: .resume, title: "Resume", enabled: false),
                 MenuCommand(kind: .settings, title: "Settings", enabled: true),
+                MenuCommand(kind: .checkForUpdates, title: "Check for Updates…", enabled: true),
                 MenuCommand(kind: .separator, title: "", enabled: false),
                 MenuCommand(kind: .quit, title: "Quit Supervim", enabled: true),
             ]
