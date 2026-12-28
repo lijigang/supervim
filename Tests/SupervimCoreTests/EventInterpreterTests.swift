@@ -628,6 +628,101 @@ final class EventInterpreterTests: XCTestCase {
         XCTAssertTrue(ModeTrace.logFileURL().path.hasSuffix("Library/Logs/Supervim.log"))
     }
 
+    func testInsertModePassesHAndLWithoutRunningNormalScrollCommands() {
+        let interpreter = makeInterpreter().interpreter
+        let richInput = CachedFocus(
+            editability: .editable,
+            bundleIdentifier: "com.google.Chrome",
+            elementIdentity: "editor-1",
+            frame: FocusFrame(x: 100, y: 300, width: 500, height: 120),
+            role: "AXGroup"
+        )
+        XCTAssertEqual(interpreter.updateCache(richInput).mode, .insert)
+        for letter: Character in ["h", "e", "l", "l", "o"] {
+            let decision = interpreter.handleKeyDown(KeyEvent(letter), cache: richInput)
+            XCTAssertEqual(decision, passed(mode: .insert), String(letter))
+            XCTAssertTrue(decision.actions.isEmpty, String(letter))
+        }
+    }
+
+    func testClickingScrolledEscapedInputReentersInsertOnFollowUpFocusRead() {
+        let interpreter = makeInterpreter().interpreter
+        let initial = CachedFocus(
+            editability: .editable,
+            bundleIdentifier: "com.google.Chrome",
+            elementIdentity: "input-1",
+            frame: FocusFrame(x: 100, y: 500, width: 400, height: 40),
+            role: "AXTextField"
+        )
+        XCTAssertEqual(interpreter.updateCache(initial).mode, .insert)
+        XCTAssertEqual(
+            interpreter.handleKeyDown(KeyEvent(identity: .escape), cache: initial).mode,
+            .normal
+        )
+
+        // Page scrolled so the input moved to y = 200, while cache still holds y = 500.
+        let click = interpreter.acceptPointerClick(x: 200, y: 215)
+        XCTAssertEqual(click.mode, .normal)
+
+        let scrolledInput = CachedFocus(
+            editability: .editable,
+            bundleIdentifier: "com.google.Chrome",
+            elementIdentity: "input-1",
+            frame: FocusFrame(x: 100, y: 200, width: 400, height: 40),
+            role: "AXTextField"
+        )
+        XCTAssertEqual(interpreter.updateCache(scrolledInput).mode, .insert)
+        XCTAssertEqual(interpreter.handleKeyDown(KeyEvent("h"), cache: scrolledInput), passed(mode: .insert))
+        XCTAssertEqual(interpreter.handleKeyDown(KeyEvent("l"), cache: scrolledInput), passed(mode: .insert))
+    }
+
+    func testClickingEscapedInputUsesHeldFrameWhenCacheLostItsFrameOrEditability() {
+        let interpreter = makeInterpreter().interpreter
+        let initial = CachedFocus(
+            editability: .editable,
+            bundleIdentifier: "com.tencent.xinWeChat",
+            elementIdentity: "composer-1",
+            frame: FocusFrame(x: 0, y: 520, width: 800, height: 80),
+            role: "AXTextArea"
+        )
+        XCTAssertEqual(interpreter.updateCache(initial).mode, .insert)
+        XCTAssertEqual(
+            interpreter.handleKeyDown(KeyEvent(identity: .escape), cache: initial).mode,
+            .normal
+        )
+
+        let transientUnknown = CachedFocus(
+            editability: .unknown,
+            bundleIdentifier: "com.tencent.xinWeChat"
+        )
+        XCTAssertEqual(interpreter.updateCache(transientUnknown).mode, .normal)
+        XCTAssertEqual(interpreter.acceptPointerClick(x: 120, y: 550).mode, .insert)
+        XCTAssertEqual(interpreter.handleKeyDown(KeyEvent("h"), cache: initial), passed(mode: .insert))
+        XCTAssertEqual(interpreter.handleKeyDown(KeyEvent("l"), cache: initial), passed(mode: .insert))
+    }
+
+    func testEnterInsertAfterHintClearsEscHoldAndDeliversHAndLImmediately() {
+        let interpreter = makeInterpreter().interpreter
+        let input = CachedFocus(
+            editability: .editable,
+            bundleIdentifier: "com.apple.Safari",
+            elementIdentity: "search-1",
+            frame: FocusFrame(x: 40, y: 60, width: 300, height: 32),
+            role: "AXTextField"
+        )
+        _ = interpreter.updateCache(input)
+        _ = interpreter.handleKeyDown(KeyEvent(identity: .escape), cache: input)
+        XCTAssertEqual(interpreter.handleKeyDown(KeyEvent("f"), cache: input).mode, .hint(.plain))
+
+        let entered = interpreter.enterInsertAfterHint()
+        XCTAssertEqual(entered.mode, .insert)
+        XCTAssertEqual(entered.overlay, .endHint)
+        // Before the async focus notification even arrives, cache may still look notEditable
+        // or be the previously held input; h and l must still pass straight through.
+        XCTAssertEqual(interpreter.handleKeyDown(KeyEvent("h"), cache: safari), passed(mode: .insert))
+        XCTAssertEqual(interpreter.handleKeyDown(KeyEvent("l"), cache: input), passed(mode: .insert))
+    }
+
     func testInterpreterSourceDoesNotTouchTheSystemOrRecordKeys() throws {
         let url = repoRoot().appendingPathComponent("Sources/SupervimCore/EventInterpreter.swift")
         let text = try String(contentsOf: url, encoding: .utf8)

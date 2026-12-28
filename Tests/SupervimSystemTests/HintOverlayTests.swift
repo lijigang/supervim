@@ -594,6 +594,55 @@ final class HintOverlayTests: XCTestCase {
         }
     }
 
+    func testHintClickOnEditableInputEntersInsertImmediatelyAndPassesHAndL() {
+        let input = ClickableElement(
+            role: "AXTextField",
+            actions: ["AXPress"],
+            frame: ElementFrame(x: 100, y: 200, width: 240, height: 32),
+            path: [0, 1],
+            isEditable: true
+        )
+        let heldFocus = CachedFocus(
+            editability: .editable,
+            bundleIdentifier: "com.apple.Safari",
+            elementIdentity: "field-1",
+            frame: FocusFrame(x: 100, y: 200, width: 240, height: 32),
+            role: "AXTextField"
+        )
+        let rig = makeRig(elements: [input])
+        _ = rig.interpreter.updateCache(heldFocus)
+        _ = rig.interpreter.handleKeyDown(KeyEvent(identity: .escape), cache: heldFocus)
+        XCTAssertEqual(rig.interpreter.mode, .normal)
+
+        let begin = rig.interpreter.handleKeyDown(KeyEvent("f"), cache: heldFocus)
+        _ = rig.controller.consume(begin)
+        let typed = rig.interpreter.handleKeyDown(KeyEvent("f"), cache: heldFocus)
+        let result = rig.controller.consume(typed)
+
+        // Editable input uses a coordinate click (not AXPress) and enters Insert immediately.
+        XCTAssertEqual(
+            result,
+            .activated(
+                HintActivation(
+                    index: 0,
+                    click: .plain,
+                    point: HintPoint(x: 220, y: 216),
+                    identifier: "0/1",
+                    canAccessibilityPress: false,
+                    isEditable: true
+                ),
+                .performed([plainClick(x: 220, y: 216)])
+            )
+        )
+        XCTAssertEqual(rig.interpreter.mode, .insert)
+        for key: Character in ["h", "l"] {
+            let decision = rig.interpreter.handleKeyDown(KeyEvent(key), cache: safariFocus)
+            XCTAssertEqual(decision.delivery, .passThrough, String(key))
+            XCTAssertEqual(decision.mode, .insert, String(key))
+            XCTAssertTrue(decision.actions.isEmpty, String(key))
+        }
+    }
+
     func testOverlaySourceDoesNotLogOrUseTheNetwork() throws {
         let overlay = repoRoot().appendingPathComponent("Sources/SupervimSystem/HintOverlay.swift")
         let session = repoRoot().appendingPathComponent("Sources/SupervimCore/HintSession.swift")

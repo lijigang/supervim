@@ -60,4 +60,27 @@ final class InputChoiceTests: XCTestCase {
             "gi decision=none reason=no-input"
         )
     }
+
+    func testContentEditableGroupIsEligibleForGIWhileNonEditableGroupIsNot() {
+        XCTAssertTrue(InputChoice.isTextInput(role: "AXGroup", subrole: nil, editable: true))
+        XCTAssertTrue(InputChoice.isTextInput(role: "AXWebArea", subrole: nil, editable: true))
+        XCTAssertFalse(InputChoice.isTextInput(role: "AXGroup", subrole: nil, editable: false))
+        XCTAssertFalse(InputChoice.isTextInput(role: "AXGroup", subrole: nil, editable: nil))
+        XCTAssertFalse(InputChoice.isTextInput(role: "AXPopUpButton", subrole: nil, editable: true))
+        XCTAssertTrue(InputChoice.isTextInput(role: "AXSearchField", subrole: nil))
+
+        let richEditor = InputCandidate(
+            role: "AXGroup",
+            subrole: nil,
+            frame: HintRect(x: 40, y: 300, width: 500, height: 120),
+            path: [1, 2],
+            editable: true,
+            identity: "rich-editor",
+            inFocusedWindow: true
+        )
+        XCTAssertEqual(
+            InputChoice.best([richEditor], lastFocusedIdentity: nil, window: nil)?.identity,
+            "rich-editor"
+        )
+    }
 }

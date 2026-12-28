@@ -179,18 +179,24 @@ public enum FocusClassification {
         else {
             return nil
         }
+        let editable = editability(of: visit.node) == .editable
         candidates.append(ClickableCandidate(
             element: ClickableElement(
                 role: visit.node.role,
                 subrole: visit.node.subrole,
                 actions: visit.node.actions,
                 frame: elementFrame(visible),
-                path: visit.path
+                path: visit.path,
+                isEditable: editable
             ),
             visible: visible,
             kind: kind,
             parent: context.nearest,
-            isTextField: InputChoice.isTextInput(role: visit.node.role, subrole: visit.node.subrole)
+            isTextField: InputChoice.isTextInput(
+                role: visit.node.role,
+                subrole: visit.node.subrole,
+                editable: visit.node.editableAttribute
+            )
         ))
         return candidates.count - 1
     }
@@ -204,7 +210,11 @@ public enum FocusClassification {
     ) {
         guard !visit.isRoot,
               editability(of: visit.node) == .editable,
-              InputChoice.isTextInput(role: visit.node.role, subrole: visit.node.subrole),
+              InputChoice.isTextInput(
+                  role: visit.node.role,
+                  subrole: visit.node.subrole,
+                  editable: visit.node.editableAttribute
+              ),
               let raw = visit.node.frame.map(hintRect),
               let visible = HintGeometry.visibleElement(raw, window: window, ancestors: context.ancestors)
         else {
@@ -273,6 +283,7 @@ public enum FocusClassification {
         "AXTextArea",
         "AXComboBox",
         "AXPopUpButton",
+        "AXSearchField",
     ]
 
     private static let textSubroles: Set<String> = [
@@ -738,19 +749,22 @@ public struct ClickableElement: Equatable, Sendable {
     public var frame: ElementFrame
     /// Child indices from the window root. The root itself is not a result.
     public var path: [Int]
+    public var isEditable: Bool
 
     public init(
         role: String? = nil,
         subrole: String? = nil,
         actions: [String] = [],
         frame: ElementFrame,
-        path: [Int]
+        path: [Int],
+        isEditable: Bool = false
     ) {
         self.role = role
         self.subrole = subrole
         self.actions = actions
         self.frame = frame
         self.path = path
+        self.isEditable = isEditable
     }
 }
 
@@ -1095,7 +1109,7 @@ public final class AXScanner: AccessibilityScanning, @unchecked Sendable {
         var expansion = "none"
         var retry = "none"
         var picked = readChoices(budgetMilliseconds)
-        if allowExpansion, picked.hits == 0 {
+        if allowExpansion, Self.needsTreeExpansion(picked, bundle: bundle) {
             let manual = reader.expandAccessibilityTree(allowEnhanced: false)
             if manual == .manual {
                 expansion = "manual"
@@ -1104,7 +1118,7 @@ public final class AXScanner: AccessibilityScanning, @unchecked Sendable {
                 retry = picked.hits > 0 ? "hits" : "empty"
             }
         }
-        if allowExpansion, picked.hits == 0 {
+        if allowExpansion, Self.needsTreeExpansion(picked, bundle: bundle) {
             let enhanced = reader.expandAccessibilityTree(allowEnhanced: true)
             if enhanced == .enhanced {
                 expansion = expansion == "manual" ? "manual+enhanced" : "enhanced"
@@ -1164,6 +1178,34 @@ public final class AXScanner: AccessibilityScanning, @unchecked Sendable {
 
     private func pauseForTree() {
         waiter?.waitForAccessibilityTree(milliseconds: populationDelayMilliseconds)
+    }
+
+    /// Chromium and Firefox expose native browser toolbar buttons before the
+    /// web renderer accessibility tree is awake, so `hits > 0` alone is not
+    /// enough when no populated `AXWebArea` exists yet.
+    private static let lazyWebBrowsers: Set<String> = Set(
+        PromisedApplications.browserBundleIdentifiers.filter { $0 != "com.apple.Safari" }
+            + ["org.mozilla.firefox"]
+    )
+
+    private static func needsTreeExpansion(_ picked: ScanPick, bundle: String) -> Bool {
+        if picked.hits == 0 {
+            return true
+        }
+        if lazyWebBrowsers.contains(bundle), !hasPopulatedWebArea(picked.root) {
+            return true
+        }
+        return false
+    }
+
+    private static func hasPopulatedWebArea(_ element: AccessibilityElement?) -> Bool {
+        guard let element else {
+            return false
+        }
+        if element.role == "AXWebArea", !element.children.isEmpty {
+            return true
+        }
+        return element.children.contains(where: hasPopulatedWebArea)
     }
 
     private func readChoices(_ budgetMilliseconds: Double?) -> ScanPick {

@@ -73,6 +73,7 @@ public final class AXSystemReader: AccessibilityReading, @unchecked Sendable {
         }
         messaging.applyOnce(seconds: Self.messagingTimeoutSeconds)
         let system = AXUIElementCreateSystemWide()
+        let woken = wakeFocusedApplication(system)
         guard let element = copyElement(system, kAXFocusedUIElementAttribute) else {
             return .unavailable
         }
@@ -81,6 +82,12 @@ public final class AXSystemReader: AccessibilityReading, @unchecked Sendable {
         case .node(let reading):
             copied = reading.element
         case .gone, .unresponsive:
+            return .unavailable
+        }
+        if copied.editableAttribute == nil, isSelectedTextSettable(element) {
+            copied.editableAttribute = true
+        }
+        if woken, FocusClassification.editability(of: copied) == .notEditable {
             return .unavailable
         }
         copied.identity = focusIdentity(element)
@@ -102,6 +109,27 @@ public final class AXSystemReader: AccessibilityReading, @unchecked Sendable {
             return .value(identifier)
         }
         return .unavailable
+    }
+
+    private static let lazyEnhancedBrowsers: Set<String> = Set(
+        PromisedApplications.browserBundleIdentifiers.filter { $0 != "com.apple.Safari" }
+            + ["org.mozilla.firefox"]
+    )
+
+    private func wakeFocusedApplication(_ system: AXUIElement) -> Bool {
+        guard let application = copyElement(system, kAXFocusedApplicationAttribute) else {
+            return false
+        }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(application, &pid) == .success, pid != 0 else {
+            return false
+        }
+        let bundle = bundleIdentifier(pid: pid) ?? ""
+        return expansions.wakeForFocus(
+            application,
+            pid: pid,
+            fallbackToEnhanced: Self.lazyEnhancedBrowsers.contains(bundle)
+        )
     }
 
     public func readFrontmostWindow(maxNodes: Int, maxDepth: Int) -> AccessibilityRead<AccessibilityElement> {
@@ -388,6 +416,9 @@ private enum LiveAttributes {
         kAXPositionAttribute,
         kAXSizeAttribute,
         "AXEditable",
+        "AXIsEditable",
+        "AXEditableAncestor",
+        "AXHighestEditableAncestor",
         kAXEnabledAttribute,
         kAXVerticalScrollBarAttribute,
         kAXHorizontalScrollBarAttribute,
@@ -403,10 +434,13 @@ private enum LiveAttributes {
     static let position = 2
     static let size = 3
     static let editable = 4
-    static let enabled = 5
-    static let verticalBar = 6
-    static let horizontalBar = 7
-    static let children = 8
+    static let isEditable = 5
+    static let editableAncestor = 6
+    static let highestEditableAncestor = 7
+    static let enabled = 8
+    static let verticalBar = 9
+    static let horizontalBar = 10
+    static let children = 11
 }
 
 private struct LiveNodeSource: AccessibilityNodeSource {
@@ -475,11 +509,19 @@ private func readLiveNode(
             height: Double(size.height)
         )
     }
+    let explicitEditable = value(LiveAttributes.editable).flatMap { booleanValue($0) }
+        ?? value(LiveAttributes.isEditable).flatMap { booleanValue($0) }
+    let hasEditableAncestor = value(LiveAttributes.editableAncestor).map { isAXUIElementValue($0) } == true
+        || value(LiveAttributes.highestEditableAncestor).map { isAXUIElementValue($0) } == true
+    let resolvedEditable = resolveEditableAttribute(
+        explicit: explicitEditable,
+        hasEditableAncestor: hasEditableAncestor
+    )
     let copiedElement = AccessibilityElement(
         role: role,
         subrole: value(LiveAttributes.subrole) as? String,
         actions: FocusClassification.wantsActionNames(role: role) ? copyActions(element) : [],
-        editableAttribute: value(LiveAttributes.editable).flatMap { booleanValue($0) },
+        editableAttribute: resolvedEditable,
         frame: frame,
         verticalScroll: value(LiveAttributes.verticalBar).flatMap { readScrollBar($0) },
         horizontalScroll: value(LiveAttributes.horizontalBar).flatMap { readScrollBar($0) },
@@ -494,6 +536,28 @@ private func booleanValue(_ value: AnyObject) -> Bool? {
         return nil
     }
     return (value as? NSNumber)?.boolValue
+}
+
+private func isAXUIElementValue(_ value: AnyObject) -> Bool {
+    CFGetTypeID(value) == AXUIElementGetTypeID()
+}
+
+private func resolveEditableAttribute(explicit: Bool?, hasEditableAncestor: Bool) -> Bool? {
+    if explicit == false {
+        return false
+    }
+    if explicit == true || hasEditableAncestor {
+        return true
+    }
+    return nil
+}
+
+private func isSelectedTextSettable(_ element: AXUIElement) -> Bool {
+    var settable = DarwinBoolean(false)
+    guard AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable) == .success else {
+        return false
+    }
+    return settable.boolValue
 }
 
 /// Value, minimum and maximum of one scroll bar in one round trip.
@@ -525,11 +589,18 @@ private func readScrollBar(_ value: AnyObject) -> ScrollBarReading? {
 /// refuses the batched call.
 private func attributeByAttribute(_ element: AXUIElement) -> AccessibilityElement {
     let role = copyString(element, kAXRoleAttribute)
+    let explicitEditable = copyBool(element, "AXEditable" as CFString)
+        ?? copyBool(element, "AXIsEditable" as CFString)
+    let hasEditableAncestor = copyElement(element, "AXEditableAncestor") != nil
+        || copyElement(element, "AXHighestEditableAncestor") != nil
     return AccessibilityElement(
         role: role,
         subrole: copyString(element, kAXSubroleAttribute),
         actions: copyActions(element),
-        editableAttribute: copyBool(element, "AXEditable" as CFString),
+        editableAttribute: resolveEditableAttribute(
+            explicit: explicitEditable,
+            hasEditableAncestor: hasEditableAncestor
+        ),
         frame: copyFrame(element),
         verticalScroll: copyScrollBar(element, kAXVerticalScrollBarAttribute),
         horizontalScroll: copyScrollBar(element, kAXHorizontalScrollBarAttribute),
@@ -724,6 +795,28 @@ private final class AccessibilityExpander: @unchecked Sendable {
             return .enhanced
         }
         return wroteManual ? .manual : .unchanged
+    }
+
+    /// Wakes a dormant web/Electron accessibility tree once per process when
+    /// reading focus, so web `<input>` and `contenteditable` fields report
+    /// their real roles instead of an outer container.
+    func wakeForFocus(_ application: AXUIElement, pid: pid_t, fallbackToEnhanced: Bool) -> Bool {
+        lock.lock()
+        let needsManual = manual.insert(pid).inserted
+        lock.unlock()
+        if needsManual, setBool(application, "AXManualAccessibility", true) {
+            return true
+        }
+        guard fallbackToEnhanced, needsManual else {
+            return false
+        }
+        lock.lock()
+        let needsEnhanced = enhanced.insert(pid).inserted
+        lock.unlock()
+        guard needsEnhanced else {
+            return false
+        }
+        return setBool(application, "AXEnhancedUserInterface", true)
     }
 
     private func setBool(_ element: AXUIElement, _ name: String, _ value: Bool) -> Bool {

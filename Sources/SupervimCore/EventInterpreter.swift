@@ -14,6 +14,19 @@ public enum HintEnd: Equatable, Sendable {
 
 public protocol HintModeEnding: AnyObject, Sendable {
     func endHint(_ reason: HintEnd) -> EventDecision
+    func enterInsertAfterHint() -> EventDecision
+    func noteHintClick(x: Double, y: Double)
+}
+
+extension HintModeEnding {
+    public func enterInsertAfterHint() -> EventDecision {
+        endHint(.completed)
+    }
+
+    public func noteHintClick(x: Double, y: Double) {
+        _ = x
+        _ = y
+    }
 }
 
 /// An overlay change for a later drawing task.
@@ -181,6 +194,7 @@ public final class EventInterpreter<Clock: KeyTimeSource>: @unchecked Sendable {
     /// token from `CFEqual` changes. The hold also matches bundle, role, and an
     /// overlapping frame, and a read with no frame is not treated as a new field.
     private var heldComposer: HeldComposer?
+    private var pendingHeldClick: (x: Double, y: Double)?
 
     public init(settings: Settings = .defaults, clock: Clock, cache: CachedFocus = .unknown) {
         self.clock = clock
@@ -314,24 +328,62 @@ public final class EventInterpreter<Clock: KeyTimeSource>: @unchecked Sendable {
         return decision
     }
 
+    /// Completes a plain hint on an editable target by moving straight into Insert
+    /// and dropping any Esc hold, so keys typed before the focus notification arrives
+    /// are delivered as text instead of running Normal commands.
+    @discardableResult
+    public func enterInsertAfterHint() -> EventDecision {
+        gate.lock()
+        defer { gate.unlock() }
+        let previous = machine.mode
+        heldComposer = nil
+        pendingHeldClick = nil
+        let step = machine.holdManualInsert()
+        if step.effects.contains(.endHint) {
+            _ = parser.suspendParsing()
+        }
+        let decision = decided(
+            delivery: .passThrough,
+            actions: [],
+            overlay: overlay(from: step.effects),
+            effects: step.effects
+        )
+        trace("hint-insert", from: previous)
+        return decision
+    }
+
+    public func noteHintClick(x: Double, y: Double) {
+        _ = acceptPointerClick(x: x, y: y)
+    }
+
     /// A click inside the input that Esc is holding re-enters Insert.
+    /// When the page scrolled after Esc so the cached frame is stale, the click
+    /// point is checked again against the fresh frame on the follow-up focus read.
     /// A click anywhere else leaves Normal alone and does not swallow the click.
     public func acceptPointerClick(x: Double, y: Double) -> EventDecision {
         gate.lock()
         defer { gate.unlock() }
         let previous = machine.mode
-        guard let frame = cache.frame,
-              heldComposer != nil,
-              cache.editability == .editable,
-              frame.contains(x: x, y: y)
-        else {
+        guard let held = heldComposer else {
+            pendingHeldClick = nil
             trace("click", from: previous)
             return EventDecision(delivery: .passThrough, mode: machine.mode)
         }
-        heldComposer = nil
-        let decision = applyCache(cache)
+        if let frame = cache.frame ?? held.frame,
+           frame.contains(x: x, y: y)
+        {
+            heldComposer = nil
+            pendingHeldClick = nil
+            if cache.editability != .editable {
+                cache.editability = .editable
+            }
+            let decision = applyCache(cache)
+            trace("click", from: previous)
+            return decision
+        }
+        pendingHeldClick = (x, y)
         trace("click", from: previous)
-        return decision
+        return EventDecision(delivery: .passThrough, mode: machine.mode)
     }
 
     /// `gi` drops the Esc hold so the following focus read can enter Insert.
@@ -339,6 +391,7 @@ public final class EventInterpreter<Clock: KeyTimeSource>: @unchecked Sendable {
         gate.lock()
         defer { gate.unlock() }
         heldComposer = nil
+        pendingHeldClick = nil
     }
 
     /// Insert after `gi`, including when the focus read is not editable yet.
@@ -349,6 +402,7 @@ public final class EventInterpreter<Clock: KeyTimeSource>: @unchecked Sendable {
         defer { gate.unlock() }
         let previous = machine.mode
         heldComposer = nil
+        pendingHeldClick = nil
         _ = machine.holdManualInsert()
         trace("gi", from: previous)
         return machine.mode
@@ -414,12 +468,21 @@ public final class EventInterpreter<Clock: KeyTimeSource>: @unchecked Sendable {
     /// a fresh accessibility object for the composer on every query.
     private func noteIdentityChange(_ next: CachedFocus) {
         guard heldComposer != nil else {
+            pendingHeldClick = nil
             return
+        }
+        if let click = pendingHeldClick, let frame = next.frame {
+            pendingHeldClick = nil
+            if next.editability == .editable, frame.contains(x: click.x, y: click.y) {
+                heldComposer = nil
+                return
+            }
         }
         if sameHeldComposer(next) {
             return
         }
         heldComposer = nil
+        pendingHeldClick = nil
     }
 
     /// While Esc is holding the composer, that field is shown to the mode machine
@@ -534,6 +597,7 @@ public final class EventInterpreter<Clock: KeyTimeSource>: @unchecked Sendable {
                     effects.append(contentsOf: step.effects)
                     if heldComposer != nil {
                         heldComposer = nil
+                        pendingHeldClick = nil
                         if cache.editability == .editable {
                             let focusStep = machine.handle(.focus(.editable))
                             effects.append(contentsOf: focusStep.effects)
@@ -568,6 +632,7 @@ public final class EventInterpreter<Clock: KeyTimeSource>: @unchecked Sendable {
         effects: [ModeEffect]
     ) -> EventDecision {
         if effects.contains(.blurFocus), let identity = cache.elementIdentity {
+            pendingHeldClick = nil
             heldComposer = HeldComposer(
                 identity: identity,
                 bundleIdentifier: cache.bundleIdentifier,
