@@ -445,7 +445,12 @@ public final class HintController: HintOverlayControlling, @unchecked Sendable {
                 session = nil
                 phase = .idle
                 presenter.hideOverlay()
-                _ = mode.endHint(.completed)
+                if activation.click == .plain, activation.isEditable {
+                    _ = mode.enterInsertAfterHint()
+                } else {
+                    _ = mode.endHint(.completed)
+                    mode.noteHintClick(x: activation.point.x, y: activation.point.y)
+                }
                 self.activation?()
                 return .activated(activation, outcome)
             case .cancelled:
@@ -552,7 +557,12 @@ public final class HintController: HintOverlayControlling, @unchecked Sendable {
         }
         let joined = element.path.map(String.init).joined(separator: "/")
         let identifier = joined.isEmpty ? nil : joined
-        let canPress = element.actions.contains("AXPress")
-        return HintTarget(frame: frame, identifier: identifier, canAccessibilityPress: canPress)
+        let canPress = !element.isEditable && element.actions.contains("AXPress")
+        return HintTarget(
+            frame: frame,
+            identifier: identifier,
+            canAccessibilityPress: canPress,
+            isEditable: element.isEditable
+        )
     }
 }

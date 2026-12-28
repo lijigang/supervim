@@ -37,13 +37,15 @@ public struct InputCandidate: Equatable, Sendable {
 /// there. Otherwise the bottom-most, then the largest, field wins. That is
 /// the composer rather than a search field at the top of the window.
 public enum InputChoice {
-    public static func isTextInput(role: String?, subrole: String?) -> Bool {
-        if subrole == "AXSearchField" {
+    public static func isTextInput(role: String?, subrole: String?, editable: Bool? = nil) -> Bool {
+        if subrole == "AXSearchField" || subrole == "AXSecureTextField" {
             return true
         }
         switch role {
-        case "AXTextField", "AXTextArea", "AXComboBox":
+        case "AXTextField", "AXTextArea", "AXComboBox", "AXSearchField":
             return true
+        case "AXGroup", "AXWebArea":
+            return editable == true
         default:
             return false
         }
@@ -56,7 +58,7 @@ public enum InputChoice {
     ) -> InputCandidate? {
         let eligible = candidates.filter { candidate in
             candidate.editable
-                && isTextInput(role: candidate.role, subrole: candidate.subrole)
+                && isTextInput(role: candidate.role, subrole: candidate.subrole, editable: candidate.editable)
                 && candidate.frame.isUsable
                 && onScreen(candidate.frame, window: window)
         }

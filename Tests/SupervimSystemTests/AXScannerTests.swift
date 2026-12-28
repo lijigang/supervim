@@ -756,10 +756,45 @@ final class AXScannerTests: XCTestCase {
     func testMacReaderNamesEveryWindowFallbackAndStillSetsEnhanced() throws {
         let url = repoRoot().appendingPathComponent("Sources/SupervimSystem/AXApplicationReader.swift")
         let text = try String(contentsOf: url, encoding: .utf8)
-        for token in ["kAXFocusedWindowAttribute", "kAXMainWindowAttribute", "kAXWindowsAttribute", "AXEnhancedUserInterface", "readApplicationElement"] {
+        for token in [
+            "kAXFocusedWindowAttribute",
+            "kAXMainWindowAttribute",
+            "kAXWindowsAttribute",
+            "AXEnhancedUserInterface",
+            "readApplicationElement",
+            "AXEditableAncestor",
+            "AXHighestEditableAncestor",
+            "AXIsEditable",
+            "kAXSelectedTextAttribute",
+            "wakeForFocus",
+        ] {
             XCTAssertTrue(text.contains(token), token)
         }
         XCTAssertFalse(text.contains("manualAlreadyWorked"))
+    }
+
+    func testLazyBrowserWithToolbarButtonsExpandsUntilWebAreaPopulates() {
+        let reader = LazyBrowserReader()
+        let waiter = RecordingTreeWaiter()
+        let pipeline = FocusPipeline(
+            decider: EventInterpreter(clock: ManualKeyClock()),
+            reader: reader,
+            signals: ScriptedFocusSignals(),
+            waiter: waiter,
+            populationDelayMilliseconds: 120
+        )
+        let scan = pipeline.scanner.scanWindow()
+        XCTAssertEqual(reader.expansions, [false, true])
+        XCTAssertEqual(waiter.delays, [120, 120])
+        guard case .elements(let snapshot) = scan.clickables else {
+            return XCTFail("expected clickable elements after browser tree expansion")
+        }
+        XCTAssertEqual(snapshot.elements.map(\.role), ["AXButton", "AXTextField", "AXGroup"])
+        XCTAssertEqual(snapshot.elements.map(\.isEditable), [false, true, true])
+        guard case .found(let firstInput) = scan.firstInput else {
+            return XCTFail("expected contenteditable composer to win firstInput, got \(scan.firstInput)")
+        }
+        XCTAssertEqual(firstInput.role, "AXGroup")
     }
 
     func testPressActionMakesContainerRolesClickable() {
@@ -1414,6 +1449,67 @@ private final class ChoiceReader: AccessibilityReading, @unchecked Sendable {
                 ),
             ]
         )
+    }
+}
+
+private final class LazyBrowserReader: AccessibilityReading, @unchecked Sendable {
+    private(set) var expansions: [Bool] = []
+    private var enhanced = false
+
+    func readFocusedElement() -> AccessibilityRead<AccessibilityElement> {
+        .unavailable
+    }
+
+    func readFrontmostBundleIdentifier() -> AccessibilityRead<String> {
+        .value("com.google.Chrome")
+    }
+
+    func readFrontmostWindow(maxNodes: Int, maxDepth: Int) -> AccessibilityRead<AccessibilityElement> {
+        _ = maxNodes
+        _ = maxDepth
+        let toolbarButton = AccessibilityElement(
+            role: "AXButton",
+            actions: ["AXPress"],
+            frame: ElementFrame(x: 12, y: 12, width: 28, height: 28)
+        )
+        let webAreaChildren: [AccessibilityElement]
+        if enhanced {
+            webAreaChildren = [
+                AccessibilityElement(
+                    role: "AXTextField",
+                    frame: ElementFrame(x: 40, y: 120, width: 240, height: 32)
+                ),
+                AccessibilityElement(
+                    role: "AXGroup",
+                    actions: ["AXPress"],
+                    editableAttribute: true,
+                    frame: ElementFrame(x: 40, y: 360, width: 500, height: 120)
+                ),
+            ]
+        } else {
+            webAreaChildren = []
+        }
+        let webArea = AccessibilityElement(
+            role: "AXWebArea",
+            frame: ElementFrame(x: 0, y: 60, width: 800, height: 540),
+            children: webAreaChildren
+        )
+        return .value(
+            AccessibilityElement(
+                role: "AXWindow",
+                frame: ElementFrame(x: 0, y: 0, width: 800, height: 600),
+                children: [toolbarButton, webArea]
+            )
+        )
+    }
+
+    func expandAccessibilityTree(allowEnhanced: Bool) -> AccessibilityTreeExpansion {
+        expansions.append(allowEnhanced)
+        if allowEnhanced {
+            enhanced = true
+            return .enhanced
+        }
+        return .manual
     }
 }
 

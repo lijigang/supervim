@@ -191,7 +191,11 @@ public enum AccessibilityTreeWalker {
                 BoundNode(
                     path: $0.path,
                     node: $0.node,
-                    isTextInput: InputChoice.isTextInput(role: $0.element.role, subrole: $0.element.subrole)
+                    isTextInput: InputChoice.isTextInput(
+                        role: $0.element.role,
+                        subrole: $0.element.subrole,
+                        editable: $0.element.editableAttribute
+                    )
                 )
             },
             read: entries.count,

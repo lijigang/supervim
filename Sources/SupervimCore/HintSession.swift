@@ -51,11 +51,18 @@ public struct HintTarget: Equatable, Sendable {
     public var frame: HintRect
     public var identifier: String?
     public var canAccessibilityPress: Bool
+    public var isEditable: Bool
 
-    public init(frame: HintRect, identifier: String? = nil, canAccessibilityPress: Bool = false) {
+    public init(
+        frame: HintRect,
+        identifier: String? = nil,
+        canAccessibilityPress: Bool = false,
+        isEditable: Bool = false
+    ) {
         self.frame = frame
         self.identifier = identifier
         self.canAccessibilityPress = canAccessibilityPress
+        self.isEditable = isEditable
     }
 }
 
@@ -92,19 +99,22 @@ public struct HintActivation: Equatable, Sendable {
     public var point: HintPoint
     public var identifier: String?
     public var canAccessibilityPress: Bool
+    public var isEditable: Bool
 
     public init(
         index: Int,
         click: HintClick,
         point: HintPoint,
         identifier: String?,
-        canAccessibilityPress: Bool = false
+        canAccessibilityPress: Bool = false,
+        isEditable: Bool = false
     ) {
         self.index = index
         self.click = click
         self.point = point
         self.identifier = identifier
         self.canAccessibilityPress = canAccessibilityPress
+        self.isEditable = isEditable
     }
 }
 
@@ -203,7 +213,8 @@ public struct HintSession: Sendable {
                     click: click,
                     point: HintGeometry.clickPoint(element: target.frame),
                     identifier: target.identifier,
-                    canAccessibilityPress: target.canAccessibilityPress
+                    canAccessibilityPress: target.canAccessibilityPress,
+                    isEditable: target.isEditable
                 )
             )
         case .pending(let query):
